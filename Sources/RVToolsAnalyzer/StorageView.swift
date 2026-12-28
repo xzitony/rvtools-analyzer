@@ -176,8 +176,8 @@ struct DatastoresPane: View {
             switch p.transport {
             case .nfs:
                 let vmk = p.hosts.map { $0.vmkernels.count }.min() ?? 0
-                return (vmk == 0 ? "NFS" : "\(vmk) vmk", p.summary, !p.noVMKHosts.isEmpty || !p.singleUplinkHosts.isEmpty)
-            case .vsan, .local, .vvol:
+                return (vmk == 0 ? "NFS" : "\(vmk) vmk", p.summary, !p.noVMKHosts.isEmpty)
+            case .vsan, .local, .vvol, .powerFlex:
                 return ("—", p.summary, false)
             default:
                 guard p.maxPaths > 0 else { return ("—", p.summary, false) }
@@ -288,7 +288,8 @@ struct StoragePathsSection: View {
     }
 
     private func alert(_ h: HostStoragePaths) -> Bool {
-        if paths.transport == .nfs { return h.vmkernels.isEmpty || h.uplinks == 1 }
+        if paths.transport == .nfs { return h.vmkernels.isEmpty }
+        if paths.transport.isSinglePathByDesign { return h.deadPaths > 0 }
         return h.deadPaths > 0 || (h.hasPathData && h.paths == 1) || (h.paths > 1 && h.adapters.count == 1)
     }
 }

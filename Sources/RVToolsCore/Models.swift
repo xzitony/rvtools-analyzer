@@ -477,6 +477,23 @@ public struct VMKernel: Identifiable, Sendable {
     public var gateway = ""
     public var mtu = 0
     public var dhcp = false
+    /// The host's internal link to its management controller (iDRAC, iLO, XClarity…), not a network adapter to plan for.
+    public var isBMC = false
+
+    /// ESXi 8 creates "BMC_Network" itself, on any vendor's hardware; vendor tools use their own names. Those names could
+    /// also be a real management network, so they need a second sign: a USB-only switch or a non-routable address.
+    /// An address of 169.254.x.x alone isn't enough, since that is also what a failed DHCP request leaves behind.
+    static func isBMCLink(portGroup: String, switchName: String, ip: String, uplinks: [String]) -> Bool {
+        if portGroup.lowercased() == "bmc_network" || switchName.lowercased() == "vswitchbmc" { return true }
+        let usbOnly = !uplinks.isEmpty && uplinks.allSatisfy { $0.lowercased().hasPrefix("vusb") }
+        let linkLocal = ip.hasPrefix("169.254.") || ip.hasPrefix("16.1.15.")   // the second is HPE's iLO virtual NIC
+        if usbOnly && linkLocal { return true }
+        let words = (portGroup + " " + switchName).lowercased()
+        let named = ["bmc", "idrac", "ilo", "xclarity", "xcc", "ipmi", "cimc", "redfish"].contains { hint in
+            words.split(whereSeparator: { !$0.isLetter }).contains { $0 == hint || $0 == "vswitch" + hint || $0 == "vswitch" + hint + "vusb" }
+        }
+        return named && (usbOnly || linkLocal)
+    }
 }
 
 public struct PhysicalNIC: Identifiable, Sendable {

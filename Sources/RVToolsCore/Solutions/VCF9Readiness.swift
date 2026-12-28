@@ -342,7 +342,7 @@ public struct VCF9Readiness: Solution {
                affected: vssPGs.map { AffectedObject(kind: .network, id: $0.id, name: $0.name, detail: "\(pgVMs[$0.id] ?? 0) VMs · VLAN \($0.vlanList) · \($0.switchName)") },
                ready: "Selected VMs use distributed port groups", remediation: "VCF-managed clusters use vSphere Distributed Switches; migrate these port groups to a vDS.")
         let vmkVSS = inv.vmkernels.filter { k in
-            guard hostIDs.contains(k.hostKey) else { return false }
+            guard hostIDs.contains(k.hostKey), !k.isBMC else { return false }
             let server = k.hostKey.split(separator: "|").first.map(String.init) ?? ""
             return pgByID[server + "|" + k.portGroup.lowercased()]?.kind == "Standard"
         }
@@ -352,7 +352,7 @@ public struct VCF9Readiness: Solution {
                 .sorted { $0.name < $1.name },
                ready: "No VMkernel adapters on standard switches",
                remediation: "Hosts may mix standard switches and a vDS only when the VMkernel adapters are on the vDS; migrate management, vMotion and storage VMkernel adapters to it.")
-        let dhcpVMK = Dictionary(grouping: inv.vmkernels.filter { hostIDs.contains($0.hostKey) && $0.dhcp }, by: \.hostKey)
+        let dhcpVMK = Dictionary(grouping: inv.vmkernels.filter { hostIDs.contains($0.hostKey) && $0.dhcp && !$0.isBMC }, by: \.hostKey)
         b.list("net.vmkdhcp", netArea, "Static VMkernel IP addresses", .blocker, noun: "hosts have VMkernel adapters using DHCP",
                affected: dhcpVMK.map { hk, ks in AffectedObject(kind: .host, id: hk, name: ks.first?.host ?? hk, detail: ks.map { "\($0.device) (\($0.portGroup))" }.joined(separator: ", ")) }
                 .sorted { $0.name < $1.name },
@@ -523,6 +523,7 @@ public struct VCF9Readiness: Solution {
             "Scope: every host in the clusters that run the selected VMs, their vCenter(s) and datastores, plus VM-level checks on the selected VMs.",
             "Upgrade paths, CPU generations and minimums are built-in defaults (editable under Assumptions and in VCF9Readiness.swift) — confirm them against Broadcom's upgrade matrix, VCF 9 release notes and the Broadcom Compatibility Guide.",
             "Unsupported configurations from the VCF 9.1 convergence documentation that the export can show are checked: DRS not fully automated, vCenter without a distributed switch, vDS below 8.0, Cisco virtual switches, VMkernel adapters using DHCP, and a vCenter VM running under another vCenter.",
+            "VMkernel adapters that only link a host to its own management controller (BMC_Network, iDRAC, iLO, XClarity and similar) are left out of the VMkernel checks.",
             "Not visible in the export — verify separately: vLCM images vs baselines and vSphere Configuration Profiles, Enhanced Linked Mode, vCenter HA, custom vCenter ports and ports-and-protocols alignment, an existing SDDC Manager connection, NSX Manager count and registrations, vSAN deduplication / compression settings, which services each VMkernel adapter carries (e.g. several on the vMotion port group), free space for the VCF management components, firmware and driver versions, and licensing assignments.",
         ]))
 
