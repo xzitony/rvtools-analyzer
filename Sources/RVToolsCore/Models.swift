@@ -488,9 +488,15 @@ public struct VMKernel: Identifiable, Sendable {
         let usbOnly = !uplinks.isEmpty && uplinks.allSatisfy { $0.lowercased().hasPrefix("vusb") }
         let linkLocal = ip.hasPrefix("169.254.") || ip.hasPrefix("16.1.15.")   // the second is HPE's iLO virtual NIC
         if usbOnly && linkLocal { return true }
-        let words = (portGroup + " " + switchName).lowercased()
-        let named = ["bmc", "idrac", "ilo", "xclarity", "xcc", "ipmi", "cimc", "redfish"].contains { hint in
-            words.split(whereSeparator: { !$0.isLetter }).contains { $0 == hint || $0 == "vswitch" + hint || $0 == "vswitch" + hint + "vusb" }
+        let hints: Set<String> = ["bmc", "idrac", "ilo", "xclarity", "xcc", "ipmi", "cimc", "redfish"]
+        let text: String = "\(portGroup) \(switchName)".lowercased()
+        let words: [Substring] = text.split(whereSeparator: { !$0.isLetter })
+        // "vSwitchiDRACvusb" → "idrac"
+        let named: Bool = words.contains { (word: Substring) -> Bool in
+            var name = String(word)
+            if name.hasPrefix("vswitch") { name.removeFirst("vswitch".count) }
+            if name.hasSuffix("vusb") { name.removeLast("vusb".count) }
+            return hints.contains(name)
         }
         return named && (usbOnly || linkLocal)
     }
