@@ -1118,6 +1118,14 @@ private final class Builder {
         var pnics: [String: Int] = [:], hbas: [String: Int] = [:], vmks: [String: Int] = [:], luns: [String: Int] = [:], dss: [String: Int] = [:]
         for n in inv.pnics { pnics[n.hostKey, default: 0] += 1 }
         for h in inv.hbas { hbas[h.hostKey, default: 0] += 1 }
+        let pnicsByHost = Dictionary(grouping: inv.pnics, by: \.hostKey)
+        for i in inv.vmkernels.indices {
+            let k = inv.vmkernels[i]
+            let server = k.hostKey.split(separator: "|").first.map(String.init) ?? ""
+            let sw = pgIndex[key(server, k.portGroup)].map { inv.portGroups[$0].switchName } ?? ""
+            let uplinks = sw.isEmpty ? [] : (pnicsByHost[k.hostKey] ?? []).filter { $0.switchName.lowercased() == sw.lowercased() }.map(\.device)
+            inv.vmkernels[i].isBMC = VMKernel.isBMCLink(portGroup: k.portGroup, switchName: sw, ip: k.ip, uplinks: uplinks)
+        }
         for k in inv.vmkernels { vmks[k.hostKey, default: 0] += 1 }
         for l in inv.luns { luns[l.hostKey, default: 0] += 1 }
         for d in inv.datastores { for hk in d.hostKeys { dss[hk, default: 0] += 1 } }

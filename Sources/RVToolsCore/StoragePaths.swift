@@ -14,10 +14,16 @@ public enum StorageTransport: String, Sendable, CaseIterable {
     case vsan = "vSAN"
     case vvol = "vVol"
     case local = "Local"
+    /// Dell PowerFlex (ScaleIO) through its own client driver, which ESXi reports as Fibre Channel.
+    case powerFlex = "PowerFlex"
     case unknown = "Unknown"
 
     /// Transports whose redundancy comes from multipathing rather than the network.
     public var isBlock: Bool { self == .fibreChannel || self == .iscsi }
+
+    /// One path is how these always look, so it says nothing about redundancy: a local disk sits behind one
+    /// controller, and the PowerFlex client (SDC) presents one path and fails over between storage nodes itself.
+    public var isSinglePathByDesign: Bool { self == .local || self == .powerFlex }
 }
 
 /// One host's view of one datastore.
@@ -67,9 +73,13 @@ public struct DatastorePaths: Sendable {
     public var policies: [String] { Array(Set(hosts.flatMap(\.policies))).sorted() }
 
     public var deadPathHosts: [HostStoragePaths] { hosts.filter { $0.deadPaths > 0 } }
-    public var singlePathHosts: [HostStoragePaths] { withData.filter { $0.paths == 1 } }
+    public var singlePathHosts: [HostStoragePaths] {
+        transport.isSinglePathByDesign ? [] : withData.filter { $0.paths == 1 }
+    }
     /// Hosts whose paths all run over one adapter: that adapter is a single point of failure.
-    public var singleAdapterHosts: [HostStoragePaths] { withData.filter { $0.paths > 1 && $0.adapters.count == 1 } }
+    public var singleAdapterHosts: [HostStoragePaths] {
+        transport.isSinglePathByDesign ? [] : withData.filter { $0.paths > 1 && $0.adapters.count == 1 }
+    }
     /// NFS hosts with fewer than two VMkernel adapters able to reach the server.
     public var singleVMKHosts: [HostStoragePaths] { transport == .nfs ? hosts.filter { $0.vmkernels.count == 1 } : [] }
     public var noVMKHosts: [HostStoragePaths] { transport == .nfs ? hosts.filter { $0.vmkernels.isEmpty } : [] }
@@ -86,6 +96,8 @@ public struct DatastorePaths: Sendable {
             return "\(hosts.count) host\(hosts.count == 1 ? "" : "s") · \(vmk) VMkernel adapter\(vmk == 1 ? "" : "s") to the server" + mtuText
         case .vsan, .local:
             return "\(transport.rawValue) · no storage paths to check"
+        case .powerFlex:
+            return "\(hosts.count) host\(hosts.count == 1 ? "" : "s") · one path each by design; the PowerFlex client handles failover"
         case .vvol:
             let via = adapterTypes.isEmpty ? "" : " · hosts have \(adapterTypes.joined(separator: " and ")) adapters"
             return "The export has no protocol endpoints for vVols, so there are no paths to check" + via
@@ -124,6 +136,17 @@ public enum StoragePaths {
     static func adapter(ofPath path: String) -> String {
         String(path.split(separator: ":").first ?? "")
     }
+
+    /// A LUN the PowerFlex client presents: its adapter uses the "scini" driver. Without vHBA, the model has to do.
+    static func isPowerFlex(_ lun: MultiPathLUN, hbas: [HBA]) -> Bool {
+        let adapters = Set(lun.pathNames.map { adapter(ofPath: $0).lowercased() })
+        let mine = hbas.filter { adapters.contains($0.device.lowercased()) && !$0.driver.isEmpty }
+        if !mine.isEmpty { return mine.allSatisfy { $0.driver.lowercased() == "scini" } }
+        return lun.model.lowercased().contains("scaleio")
+    }
+
+    /// ESXi names disks it considers local "Local <vendor> Disk (…)".
+    static func isLocalDisk(_ lun: MultiPathLUN) -> Bool { lun.displayName.lowercased().hasPrefix("local ") }
 
     private struct Builder {
         let inv: Inventory
@@ -190,10 +213,17 @@ public enum StoragePaths {
             if type.contains("nfs") { return .nfs }
             if type.contains("vvol") { return .vvol }
             if ds.isLocal && luns.isEmpty { return .local }
+            if !luns.isEmpty {
+                if luns.allSatisfy({ StoragePaths.isPowerFlex($0, hbas: hbasByHost[$0.hostKey] ?? []) }) { return .powerFlex }
+                if luns.allSatisfy(StoragePaths.isLocalDisk) { return .local }
+            }
             let names = luns.map { ($0.displayName + " " + $0.model + " " + $0.vendor).lowercased() }
             if names.contains(where: { $0.contains("iscsi") }) { return .iscsi }
             if names.contains(where: { $0.contains("fibre") || $0.contains("fcoe") }) { return .fibreChannel }
-            if names.contains(where: { $0.contains("local") || $0.contains("sas") || $0.contains("sata") || $0.contains("nvme") }) { return .local }
+            if names.contains(where: { $0.contains("local") || $0.contains("sas") || $0.contains("sata") || $0.contains("nvme") }) {
+                // Several hosts on one SAS or NVMe device means a shared enclosure, where paths do matter.
+                return ds.isLocal ? .local : .unknown
+            }
             let types = Set(ds.hostKeys.flatMap { hbasByHost[$0] ?? [] }.map { $0.type.lowercased() })
             if types.contains(where: { $0.contains("fibre") || $0.contains("fcoe") }) { return .fibreChannel }
             if types.contains(where: { $0.contains("iscsi") }) { return .iscsi }

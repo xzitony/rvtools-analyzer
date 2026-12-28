@@ -230,9 +230,9 @@ enum Rules {
             "ds.nfs.novmk": RuleDef(title: "NFS datastore with no storage VMkernel adapter", severity: .warning, category: .availability,
                                     recommendation: "NFS traffic falls back to whichever adapter carries that subnet, usually management. Give each host a VMkernel adapter on the storage network."),
             "ds.nfs.singlevmk": RuleDef(title: "NFS datastore reached over one VMkernel adapter", severity: .info, category: .availability,
-                                        recommendation: "NFS redundancy comes from the network: the adapter's port group should have two uplinks, or add a second VMkernel adapter with its own subnet for session trunking."),
-            "ds.nfs.uplink": RuleDef(title: "NFS VMkernel adapter on a switch with one uplink", severity: .critical, category: .availability,
-                                     recommendation: "A single NIC or cable failure takes the datastore away from that host. Add an uplink to the switch carrying the storage port group."),
+                                        recommendation: "NFS redundancy comes from the network: the adapter's port group should have two uplinks, or add a second VMkernel adapter with its own subnet for session trunking. Redundancy may also be handled upstream (e.g. blade fabric failover), which the export can't show."),
+            "ds.nfs.uplink": RuleDef(title: "NFS VMkernel adapter on a switch with one uplink", severity: .warning, category: .availability,
+                                     recommendation: "Possibly handled by the upstream network: blade fabrics such as Cisco UCS fabric failover or HPE Virtual Connect can protect a single uplink, and the export can't show it. Confirm with the network team; otherwise one NIC or cable failure takes the datastore away from that host, so add an uplink to the switch carrying the storage port group."),
             "ds.nfs.mtu": RuleDef(title: "Mixed MTU on the NFS storage network", severity: .warning, category: .configuration,
                                   recommendation: "Jumbo frames must match end to end (VMkernel, switches, array). Mismatched MTUs cause fragmentation or silent drops."),
             // Cluster
@@ -474,10 +474,19 @@ enum Rules {
         for n in inv.pnics where n.speedMbps == 0 && !n.switchName.isEmpty {
             e.add("host.nic.down", .host, n.hostKey, n.host, n.switchName, "\(n.device) on \(n.switchName) has no link")
         }
+        let pathsByDatastore = StoragePaths.map(inv)
+        let hbasByHost = Dictionary(grouping: inv.hbas, by: \.hostKey)
+        let transportByName = Dictionary(inv.datastores.flatMap { d in
+            d.hostKeys.map { ($0 + "|" + d.name.lowercased(), pathsByDatastore[d.id]?.transport ?? .unknown) }
+        }, uniquingKeysWith: { a, _ in a })
+        let singlePathByDesign = { (l: MultiPathLUN) -> Bool in
+            if StoragePaths.isLocalDisk(l) || StoragePaths.isPowerFlex(l, hbas: hbasByHost[l.hostKey] ?? []) { return true }
+            return transportByName[l.hostKey + "|" + l.datastore.lowercased()]?.isSinglePathByDesign ?? false
+        }
         for l in inv.luns {
             let label = l.datastore.isEmpty ? (l.displayName.isEmpty ? l.disk : l.displayName) : l.datastore
             if l.deadPaths > 0 { e.add("host.lun.dead", .host, l.hostKey, l.host, label, "\(l.deadPaths) of \(l.paths) paths dead to \(label)") }
-            else if l.paths == 1 { e.add("host.lun.singlepath", .host, l.hostKey, l.host, label, "Single path to \(label) (\(l.policy))") }
+            else if l.paths == 1, !singlePathByDesign(l) { e.add("host.lun.singlepath", .host, l.hostKey, l.host, label, "Single path to \(label) (\(l.policy))") }
         }
 
         // MARK: Clusters
@@ -506,7 +515,6 @@ enum Rules {
         }
 
         // MARK: Datastores
-        let pathsByDatastore = StoragePaths.map(inv)
         for d in inv.datastores where !d.inferred {
             let L = d.clusterList.isEmpty ? d.type : d.clusterList
             let f = { (rule: String, detail: String) in e.add(rule, .datastore, d.id, d.name, L, detail) }
