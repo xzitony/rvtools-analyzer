@@ -22,6 +22,7 @@ If the Command Line Tools are the active developer directory (`xcode-select -p`)
 ### Everyday use alongside development
 
 - **`scripts/install-app.sh`** builds the release app, runs `scripts/check-solutions.sh`, and copies the app to `/Applications/RVTools Analyzer.app`. The check runs every installed custom solution against the sample exports; if one fails, the install stops (`--force` installs anyway).
+- **`scripts/upgrade.sh`** updates that copy: it switches to `main`, pulls, lists what is new since the installed build and runs `install-app.sh`. It stops if there are uncommitted changes, and does nothing if the installed app is already current.
 - **`scripts/build-app.sh dev`** (or `debug`) builds **RVTools Analyzer Dev.app** for development. It has its own bundle id, so settings, recent projects and saved assumptions are separate. It also has its own `~/Library/Application Support/RVTools Analyzer Dev/` folder, so it never loads the solutions and price lists of the copy you use for real. The two copies share only the public cloud price cache.
 - **Telling the copies apart.** The Dev build has an orange **DEV** band on its icon and a "Dev build" label in the sidebar and on the start screen. **About** in either copy shows the commit it was built from (`git describe`, with `-dirty` for uncommitted changes) and when it was built.
 - **Private solutions can live in a synced folder** such as a company OneDrive. Make `~/Library/Application Support/RVTools Analyzer/Solutions` and `…/Price Lists` symlinks to that folder. Installs from the app then land there, and edits there reload automatically.
@@ -387,7 +388,7 @@ Sources/rvtools-decks-server/ upload page that turns an export into a recipe's d
 docs/SOLUTIONS.md             custom solution authoring guide
 docs/images/                  screenshots (scripts/docs-screenshots.sh)
 examples/                     example solution packs and price lists (bundled into the app), example deck recipe
-scripts/                      build-app.sh, install-app.sh, check-solutions.sh, docs-screenshots.sh, make_icon.swift, generate_sample.py, generate_series.py
+scripts/                      build-app.sh, install-app.sh, upgrade.sh, check-solutions.sh, docs-screenshots.sh, make_icon.swift, generate_sample.py, generate_series.py
 ```
 
 End-of-support dates for Windows, RHEL/CentOS, Ubuntu, Debian, SLES, ESXi and vCenter are built into `Sources/RVToolsCore/Lifecycle.swift`. Thresholds for the rules live in `Thresholds` (`Rules.swift`) and are editable in Settings.
