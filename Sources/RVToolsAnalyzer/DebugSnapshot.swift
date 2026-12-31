@@ -102,6 +102,17 @@ enum DebugSnapshot {
                 ]
                 steps.append(contentsOf: consolidationSteps)
             }
+            if let s = SolutionCatalog.solution(id: "hardware-refresh") {
+                let refreshSteps: [(String, () -> Void)] = [
+                    ("65-refresh-same-models-results", {
+                        model.solutionParams[s.id, default: ParamValues()].values["approach"] = .choice(2)
+                        model.solutionTab[s.id] = 2
+                        model.sidebar = .solution(s)
+                    }),
+                    ("66-refresh-reset", { model.solutionParams[s.id]?.values["approach"] = nil; model.sidebar = .overview })
+                ]
+                steps.append(contentsOf: refreshSteps)
+            }
             if let trend = model.trend {
                 let resized = trend.changes.first { $0.kind == .resized }?.key
                 var trendSteps: [(String, () -> Void)] = [
