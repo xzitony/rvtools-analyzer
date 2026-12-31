@@ -90,7 +90,7 @@ Ages are measured from the export timestamp in `vMetaData` or the file name, not
 | Page | What it rolls up |
 |---|---|
 | **Overview** | Headline figures: VMs, hosts, cores, vCPU:core, vRAM:RAM, CPU/memory use, storage, snapshots, findings. Also VM power state, workload footprint, VMs per cluster, OS family, a cluster capacity + N+1 table, the most-used datastores and the top issues. |
-| **Issues** | 70+ rule checks grouped by check, with severity, category and object-type filters, search, a recommendation per check, and a jump to each affected object. **Acknowledge** findings you've reviewed and accepted, one at a time, a whole check's current findings, or the whole check including future findings, with an optional note. Acknowledged findings are left out of counts, badges, the Overview, object inspectors and CSV exports. The **Acknowledged** view lists them with their notes, and **Restore** brings them back. Projects save acknowledgements, and they match by check and object, so they carry over to a newer export of the same environment. |
+| **Issues** | 80+ rule checks grouped by check, with severity, category and object-type filters, search, a recommendation per check, and a jump to each affected object. **Acknowledge** findings you've reviewed and accepted, one at a time, a whole check's current findings, or the whole check including future findings, with an optional note. Acknowledged findings are left out of counts, badges, the Overview, object inspectors and CSV exports. The **Acknowledged** view lists them with their notes, and **Restore** brings them back. Projects save acknowledgements, and they match by check and object, so they carry over to a newer export of the same environment. |
 | **Compute** | Cluster cards (HA/DRS/admission control, capacity, consolidation ratios, CPU/memory used, memory if the largest host fails, ESXi/CPU mix) and host utilization. The hosts table has an inspector covering the host's VMs, datastores, pNICs, VMkernel adapters, HBAs, LUN paths and findings. |
 | **Virtual Machines** | A searchable, sortable inventory (search by name, IP, host, OS, network, datastore or notes). The inspector shows everything joined to the VM: placement, compute, disks, guest partitions, NICs with VLANs, snapshots, Tools/HW/firmware, findings and vHealth messages. |
 | **Storage** | Capacity, used, provisioned (overcommit), thin vs thick, reclaim opportunities (powered-off VMs, snapshots, templates, guest free space, empty datastores, zombie files) and snapshot age. The datastores table has an inspector listing each datastore's VMs and hosts. |
@@ -136,6 +136,8 @@ The maps show infrastructure relationships only. RVTools doesn't see traffic bet
 
 The **Scope** picker in the toolbar limits every page to one vCenter, datacenter or cluster. Datastores and networks follow the hosts and VMs in scope.
 
+The copy button on a card copies it to the clipboard as an image, for an email or a slide.
+
 **Export** writes CSVs of the findings, the correlated VM inventory, hosts, clusters and datastores. **Settings** (⌘,) holds the thresholds, whether local datastores with no VM files are left out and whether the VMC management datastore is left out; findings recalculate immediately when you change them. **Settings › Units** chooses how storage is shown, in binary units (MiB, GiB, TiB, the default, as vSphere calculates capacity) or decimal units (MB, GB, TB), and network rates in bits (Mbps, Gbps, the default) or bytes (MB/s, GB/s). The choice applies to the dashboards, findings, solution results, relationship maps and CSV exports. Memory is always shown in binary units, because RAM is sized in powers of two.
 
 ## Solutions
@@ -154,7 +156,7 @@ The **Solutions** section of the sidebar turns a chosen set of VMs and editable 
 | **DR Sizing** | DR hosts, sized by whichever of CPU, memory or storage needs the most, plus spares; replica storage with point-in-time history; average and peak replication bandwidth against the link and RPO; initial seed time; a DR network map of port groups, VLANs and subnets; and replication blockers. |
 | **Azure Migration** / **AWS Migration** | **Lift-and-shift (rehost) estimates only:** each VM moves as-is to a cloud VM; modernization (PaaS, managed databases, containers, serverless, re-architecture) isn't in scope. Right-sizes each VM, either as configured or from the CPU and consumed memory in the export plus a buffer. It then picks the cheapest instance that fits in your chosen families, prices each disk as a managed disk tier or EBS volume, and compares monthly and annual cost across the selected regions. Also shows pricing-model options (Azure pay-as-you-go vs 1- or 3-year reservations; AWS on-demand vs your commitment discount), Windows licensing (Hybrid Benefit / BYOL), right-sizing savings, instance and storage mix, and a per-VM estimate. |
 | **Azure VMware Solution Sizing** | Sizes the selected VMs onto AVS nodes and prices the whole private cloud. See [Azure VMware Solution Sizing](#azure-vmware-solution-sizing). |
-| **VCF 9 Readiness** | Checks on the clusters, hosts and vCenters behind the selected VMs: upgrade path, CPU generation, NTP, DNS, certificates, uplinks (count and 10 Gbps), cluster size for a simple or high-availability deployment, DRS fully automated, HA, host-evacuation headroom, a datastore shared by every host, vSAN stretched-cluster sites and vSphere Supervisor. It also flags the unsupported configurations for converging to VCF 9.1 that RVTools can show: no distributed switch, vDS below 8.0, Cisco virtual switches, VMkernel adapters using DHCP (links to the host's own iDRAC, iLO or other BMC are ignored), and a vCenter VM running under another vCenter. Plus vDS vs standard switches, datastore types (vVols and iSCSI flagged), VM live-migration blockers and VCF core licensing. |
+| **VCF 9 Readiness** | Checks on the clusters, hosts and vCenters behind the selected VMs: upgrade path, CPU generation, NTP, DNS, certificates, uplinks (count and 10 Gbps), cluster size for a simple or high-availability deployment, DRS fully automated, HA, host-evacuation headroom, a datastore shared by every host, vSAN stretched-cluster sites and vSphere Supervisor. It also flags the unsupported configurations for converging to VCF 9.1 that RVTools can show: no distributed switch, vDS below 8.0, Cisco virtual switches, VMkernel adapters using DHCP (links to the host's own iDRAC, iLO or other BMC are ignored), and a vCenter VM running under another vCenter. Plus vDS vs standard switches, datastore types (vVols and iSCSI flagged), VM live-migration blockers and VCF core licensing, including cores paid for only because of the per-CPU minimum. |
 | **VCF 9 Sizing** | Sizes a VCF 9 fleet on the existing hosts. For a dedicated (greenfield) management domain, it picks the cluster that can best give up hosts, checks that the rest of that cluster can still carry its VMs, and flags "not enough capacity for a greenfield management domain build" when it can't. It also sizes a consolidated option, where management and workloads share one cluster. The other clusters become workload domains (one per vCenter, per cluster or one for all), and each adds its vCenter and NSX Managers to the management domain. Clusters you merge are sized as one cluster in whatever role they play, with the failover hosts that saves. From the results you can switch between dedicated and consolidated, use another cluster for management, and merge or split clusters. Appliance sizes and the storage steps follow the VCF 9.1.1 Planning and Preparation Workbook; host fit uses each host's cores and memory, with host failures held in reserve. It also shows the vSAN capacity included with the licensed cores and any add-on capacity needed. Set **Edition** to size vSphere Foundation (VVF) instead. See [VCF 9 Sizing](#vcf-9-sizing) for HA cluster pairs and vSphere Foundation. |
 | **Workload Consolidation** | Fits today's vSphere workloads onto fewer of the hosts the customer already has. See [Workload Consolidation](#workload-consolidation). |
 | **Hardware Refresh** | Replaces hosts with current Intel servers, by the cores already licensed, today's host count, the latest version of each server, or the lowest cost. See [Hardware Refresh](#hardware-refresh). |
@@ -190,10 +192,12 @@ Sizes the selected VMs onto AVS nodes and prices the whole private cloud. VMs ke
 
 ### Workload Consolidation
 
+![Workload Consolidation results](docs/images/workload-consolidation.png)
+
 The goal is consolidation: fit today's vSphere workloads onto fewer of the hosts the customer already has, with **Headroom** for growth on top. It never adds hosts. A cluster the hosts can't carry is reported as short, with how many more it would take; use [Hardware Refresh](#hardware-refresh) to size replacements. Workload clusters only: VCF management is assumed to run on its own clusters already, so clusters named for management are left out unless you include them.
 
 - **Today** shows each cluster's CPU families, memory per host, vCPU per core and its CPU and memory load with host failures held in reserve, and says whether it fits, is short of memory or CPU, or has hosts to spare.
-- **Recommended changes** (each can be turned off): merge clusters in the same datacenter and vCenter with the same CPU vendor, family and environment when that saves hosts; upgrade memory where a cluster is short of memory but its CPU has room, (or, optionally, wherever more memory releases hosts), up to the most memory a host takes; move a cluster's minority-CPU-family hosts to a cluster of their family; release hosts a cluster doesn't need to a spare pool; and cover a short cluster from that pool. Clusters whose names suggest a role (SQL, Oracle, DB; NoMS, Linux, RHEL; CTX, Citrix, VDI, Horizon; Recovery, DR, SRM) aren't merged or given hosts automatically.
+- **Recommended changes** (each can be turned off): merge clusters in the same datacenter and vCenter with the same CPU vendor, family and environment when that saves hosts; upgrade memory where a cluster is short of memory but its CPU has room (or, optionally, wherever more memory releases hosts), up to the most memory a host takes; move a cluster's minority-CPU-family hosts to a cluster of their family; release hosts a cluster doesn't need to a spare pool; and cover a short cluster from that pool. Clusters whose names suggest a role (SQL, Oracle, DB; NoMS, Linux, RHEL; CTX, Citrix, VDI, Horizon; Recovery, DR, SRM) aren't merged or given hosts automatically.
 - **Overrides** always win: merge groups, clusters kept standalone (for example a database cluster licensed by its hosts), memory per host by cluster, and host moves by CPU family (to another cluster, to the spare pool, or kept in place). Every change in the results has a button to undo it or try an alternative, which writes the override.
 - **Validation** flags Intel and AMD in one cluster, mixed CPU families with the EVC mode to set (the oldest host's generation), clusters still short, vCPU per core above target, VMs larger than the smallest host, merges across datacenters or without shared storage or with vSAN, mixed ESXi versions, hosts in maintenance mode and idle clusters.
 - **Other merges to try** lists pairs that would save hosts but weren't recommended, with why and a Merge button. The results also show licensed cores before and after (per-CPU minimum), and every host that moves, is released or is upgraded.
@@ -224,6 +228,8 @@ Set **Plan** to *Only my overrides* to validate today's layout without recommend
 
 ### Hardware Refresh
 
+![Hardware Refresh results](docs/images/hardware-refresh.png)
+
 Replaces the hosts in each cluster with current two-socket Intel Xeon 6 servers. It plans every approach each time and compares them side by side (hosts, licensed cores, load, estimated hardware cost), with a button to switch:
 
 - **Match my licensing** buys as many cores as the customer is licensed for, without going over. Each cluster gets its share of the cores, or more where its workloads need it, on the cheapest hardware within 5% of the most cores that fit. Set **Licensed cores you own** to the contract's figure; otherwise it uses today's hosts.
@@ -240,6 +246,8 @@ rvtools-cli export.xlsx --solution hardware-refresh --set approach=0 --set coreB
 ```
 
 ### Alternate Hypervisors
+
+![Alternate Hypervisors results](docs/images/alternate-hypervisors.png)
 
 Sizes the same VMs on vSphere 8, vSphere Foundation 9 and Cloud Foundation 9, and on Microsoft Hyper-V, Nutanix AHV, KVM and OpenShift Virtualization, with the same host model, host failures and load limit, and compares each alternate with the VMware edition you choose (VCF 9 by default). VCF 9 and VVF 9 include their management components, sized as in VCF 9 Sizing: a dedicated management domain for VCF (or consolidated), and VVF's VCF Operations, license server and management services in the workload cluster (or their own cluster). The alternates include Prism Central for AHV and any management VMs you add. NVMe memory tiering (VVF 9 and VCF 9) is off by default. New hosts are sized like the typical host behind the selected VMs, one of the export's hosts you pick (hosts with the same CPU and memory are listed once), or cores and memory you enter. A breakdown shows where the difference in hosts comes from: management components, memory overcommit and VCF 9 NVMe memory tiering, per-host overhead (the Nutanix Controller VM, Ceph OSDs, OpenShift Data Foundation, the Hyper-V management OS), OpenShift's per-VM overhead and control-plane nodes, and cluster size limits that add clusters and spare hosts (16 servers for Storage Spaces Direct, for example). Running and suspended VMs are sized by default; you can include powered-off VMs too, or size running VMs only. Hyper-V also applies Microsoft's Windows Server 2025 limits: 1,024 running VMs and 2,048 virtual processors per host, and 8,000 running VMs per cluster, plus a check for BIOS VMs, which run as Generation 1 (64 vCPU and 1 TB). Set a raw capacity per host on any platform to add hosts until its storage fits. Sizing options match how the Nutanix Sizer imports RVTools:
 
@@ -265,16 +273,17 @@ Each worker reserves capacity by Red Hat's formula (kubelet reserved plus 2 core
 - the headline and its figures as tiles
 - tables, continued over as many slides as they need, and bar charts
 - the checks table, worst first
-- a slide for each of the top checks, with what was found, the recommendation and the affected objects
+- a slide for each of the top checks in every area, with what was found, the recommendation and the affected objects
 
 The export sheet sets:
 - the title slide's three lines (title, subtitle and date line)
-- how many check slides to add
+- which parts to include: the headline, each result section and each check area
+- how many check slides to add per area
 - whether passed checks are listed
 - whether the deck ends with the assumptions
 - the template
 
-The app remembers everything except the title lines.
+The app remembers these choices, except the title lines and which parts to include: every deck starts with everything selected.
 
 The cover slide carries a small line in its bottom-right corner naming the app version that made the deck and when, and the same line is in the file's properties (File › Info in PowerPoint). Markdown reports end with that line too.
 
@@ -287,7 +296,7 @@ The cover slide carries a small line in its bottom-right corner naming the app v
 - **Size.** By default the deck keeps only the one master and the two layouts it uses. Templates often carry photo layouts, so this can take a deck from tens of megabytes to one or two. Turn on **Keep all of the template's layouts** to keep them all, if you plan to add slides in the template's style.
 - **Where to keep it.** The sheet remembers the template's path, so keep the file somewhere stable, such as a shared or synced folder, rather than Downloads. If the file moves, the sheet says it's missing and falls back to the built-in look until you choose it again.
 
-From the command line: `rvtools-cli <export> --solution <id> --pptx deck.pptx [--template brand.potx]`.
+From the command line: `rvtools-cli <export> --solution <id> --pptx deck.pptx [--template brand.potx]`. These decks, and those made by recipes, include every section and slides for the top five checks of each checklist.
 
 For how each result section becomes slides, see [docs/SOLUTIONS.md](docs/SOLUTIONS.md#in-a-powerpoint-deck).
 
@@ -332,11 +341,12 @@ swift build -c release --product rvtools-decks-server
 
 Anyone can add a solution to a packaged copy of the app, without Xcode or a rebuild: a folder (`Name.rvasolution`) with a `manifest.json` that declares its assumptions and a JavaScript file whose `run(vms, inventory, params, context)` returns the results. Custom solutions appear under **Custom Solutions** in the sidebar and get the same VM selection, assumptions form, results, export and project saving as the built-in ones. The built-in solutions are fixed as of v1.0, and their ids are reserved.
 
+- **Files to hand over.** A solution can offer files with its results, such as a JSON file for another sizing tool, to save or copy.
 - **Safe to share.** Scripts run in a sandboxed JavaScriptCore context: no network, files or processes, and a time limit. A shared solution can't send customer data anywhere.
 - **Prices without internet access.** A solution can read the Azure and AWS list prices the app has already downloaded, and use the same right-sizing and best-fit code as the built-in migration solutions (`rva.cloud`). It can also read **price lists** (`.rvaprices`): negotiated discounts on the list prices, or complete private-cloud or partner rate cards.
 - **Installing.** Drop a pack or price list on the app, or use the **Solutions** menu or **Settings › Solutions / Price Lists**. Packs live in `~/Library/Application Support/RVTools Analyzer/` and reload automatically when edited.
 - **Builds on the app.** A solution can read the findings on the Issues page (`context.findings`, with helpers to pick, for example, the top five compute or storage issues). It can also read other solutions' results (`context.solutions`), using the selections and assumptions set on their pages. That makes it easy to build roll-ups such as a review deck.
-- **Examples.** **Solutions › Install Examples** installs *Storage Refresh* and *Cloud Cost Compare* (Azure vs AWS vs a negotiated-rate list and a private cloud rate card) from `examples/`.
+- **Examples.** **Solutions › Install Examples** installs three solutions and a sample price list from `examples/`: *Storage Refresh*, *Cloud Cost Compare* (Azure vs AWS vs a negotiated-rate list and a private cloud rate card) and *Azure Local Sizer (ODIN)*, which sizes the VMs onto Azure Local nodes and can hand the same workloads to the ODIN sizer.
 
 ![A custom solution: Cloud Cost Compare](docs/images/custom-solution-results.png)
 
@@ -405,7 +415,9 @@ Sources/rvtools-cli/          headless runner
 Sources/rvtools-decks-server/ upload page that turns an export into a recipe's decks (DeckBatch in RVToolsCore)
 docs/SOLUTIONS.md             custom solution authoring guide
 docs/images/                  screenshots (scripts/docs-screenshots.sh)
-examples/                     example solution packs and price lists (bundled into the app), example deck recipe
+examples/                     example solution packs and price lists (bundled into the app), example deck recipe,
+                              Host Catalog.json (servers for Hardware Refresh)
+Tests/                        unit tests (swift test)
 scripts/                      build-app.sh, install-app.sh, upgrade.sh, check-solutions.sh, docs-screenshots.sh, make_icon.swift, generate_sample.py, generate_series.py
 ```
 

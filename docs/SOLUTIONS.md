@@ -42,7 +42,7 @@ Scripts run in a fresh, sandboxed JavaScriptCore context on the Mac:
 
 ## Quick start
 
-1. In the app, choose **Solutions › Install Examples**. This installs *Storage Refresh* (no prices) and *Cloud Cost Compare* (Azure, AWS and price lists) from `examples/solutions/`.
+1. In the app, choose **Solutions › Install Examples**. This installs *Storage Refresh* (no prices), *Cloud Cost Compare* (Azure, AWS and price lists) and *Azure Local Sizer (ODIN)* (no prices; hands a file to another tool) from `examples/solutions/`, plus a sample price list.
 2. Choose **Solutions › Open Solutions Folder**, duplicate `storage-refresh.rvasolution`, and give the copy a new `id` and `title` in its `manifest.json`.
 3. Open an export and pick your solution under **Custom Solutions**. Edits to `manifest.json` or `solution.js` reload automatically when you save.
 
@@ -181,7 +181,7 @@ If `run` throws, the Results step shows the error with its line number.
 
 ## Results
 
-`run` returns `{ headline, sections }`. `headline` is one sentence at the top of the results (and the report). `sections` is a list, shown in order. Each section has a `type`. The `rva` helpers build them, but plain objects work too.
+`run` returns `{ headline, sections }`, and optionally [`exports`](#exports-files-to-hand-over). `headline` is one sentence at the top of the results (and the report). `sections` is a list, shown in order. Each section has a `type`. The `rva` helpers build them, but plain objects work too.
 
 **Text cells are strings.** Format numbers yourself (`rva.capacity`, `rva.money`, `rva.int`, …). Numbers are shown as-is.
 
@@ -239,8 +239,28 @@ rva.bars("Data by datastore type", [{ label: "VMFS", value: 1048576, count: 12 }
 ### notes: a bulleted list
 
 ```js
-rva.notes("Method", ["Growth compounds yearly.", "RAID overhead is not included."])
+{ type: "notes", title: "Method", lines: ["Growth compounds yearly.", "RAID overhead is not included."] }
+// rva.notes("Method", ["Growth compounds yearly.", "RAID overhead is not included."])
 ```
+
+Web addresses in the text become links in the app.
+
+### exports: files to hand over
+
+A solution can offer files with its results, for example a JSON file to load into another sizing tool. Return them in `exports`, next to `sections`:
+
+```js
+return {
+  headline, sections,
+  exports: [ { title: "Workloads for the sizer", fileName: "workloads.json", content: JSON.stringify(workloads, null, 2) } ],
+};
+```
+
+- **`fileName`** is required and must be different for each file. A `/` or `:` in it becomes `-`.
+- **`content`** is text, so convert objects with `JSON.stringify`.
+- **`title`** is the name shown. Default: the file name.
+
+The Results step lists them in an **Exports** card with **Copy** and **Save…** buttons. The script itself never writes a file. They aren't part of **Export…**, PowerPoint decks or the command line's report. The *Azure Local Sizer (ODIN)* example uses one.
 
 The app adds the **Assumptions used** table to the results and to the export itself.
 
@@ -251,12 +271,12 @@ The app adds the **Assumptions used** table to the results and to the export its
 | Section | Slides |
 |---|---|
 | `metrics` | Tiles, up to eight a slide. The first metrics slide also shows the `headline`. Tiles with `status` `blocker` or `warning` are outlined in red or amber. |
-| `checks` | A table of the checks that aren't `ready`, worst first, under the section's `subtitle` or a generated "n of m need attention". After it comes a slide for each of the top checks: its summary, `remediation` and `affected` objects. The export sheet sets how many. |
+| `checks` | A table of the checks that aren't `ready`, worst first, under the section's `subtitle` or a generated "n of m need attention". After it comes a slide for each of the top checks in every `area`: its summary, `remediation` and `affected` objects. The export sheet sets how many per area. |
 | `table` | A native table, continued over as many slides as it needs. The deck shows the first 40 rows and says where the rest are. |
 | `bars` | A bar chart of the first 12 items. |
 | `notes` | Bullets. |
 
-Titles and `subtitle`s become slide titles and captions, so keep them short enough to fit on a slide. Check statuses set the order, worst first, and metric statuses color the tiles.
+The export sheet lists every section by title and every check `area`, so people can leave some out. Titles and `subtitle`s become slide titles and captions, so keep them short enough to fit on a slide. Check statuses set the order, worst first, and metric statuses color the tiles.
 
 The deck takes its look from the template chosen in the export sheet. What a template needs is in the README under [PowerPoint decks](../README.md#powerpoint-decks). A solution doesn't have to do anything to support decks.
 
@@ -612,6 +632,6 @@ Custom solutions never download from the command line. Use `rvtools-cli --prices
 ## Limits and compatibility
 
 - **Built-in solutions don't change** through this mechanism. Their ids are reserved, and a pack can't replace one.
-- **`apiVersion` 1** is the inventory, parameters, results, `rva`, `pricing`, `context.findings` and `context.solutions` as documented here. New fields and helpers may be added within version 1. Anything that would break a published solution (renaming or removing a field, changing units) gets a new API version. A pack that needs a newer version than the app supports is listed under *Couldn't load* with a message to update the app.
+- **`apiVersion` 1** is the inventory, parameters, results and exports, `rva`, `pricing`, `context.findings` and `context.solutions` as documented here. New fields and helpers may be added within version 1. Anything that would break a published solution (renaming or removing a field, changing units) gets a new API version. A pack that needs a newer version than the app supports is listed under *Couldn't load* with a message to update the app.
 - **Performance:** each run parses the inventory once (a few milliseconds per thousand VMs) and has 20 seconds by default. Avoid work that grows with VMs × VMs, and build `Map`s instead of searching lists inside loops.
 - **Point in time:** RVTools is a snapshot. Usage-based sizing (CPU, consumed memory) should be validated with performance history, and results should say so.
