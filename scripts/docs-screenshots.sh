@@ -43,6 +43,9 @@ main/*-backup-results.png backup-sizing.png
 main/*-vcfsizing-results.png vcf-sizing.png
 main/60-vcfsizing-vvf-results.png vvf-sizing.png
 main/*-azure-results.png azure-migration.png
+main/*-althv-results.png alternate-hypervisors.png
+main/*-consolidation-results.png workload-consolidation.png
+main/*-hardware-refresh-results.png hardware-refresh.png
 main/*-cloud-compare-assumptions.png custom-solution-assumptions.png
 main/*-cloud-compare-results.png custom-solution-results.png
 main/*-map-host.png relationship-map.png
