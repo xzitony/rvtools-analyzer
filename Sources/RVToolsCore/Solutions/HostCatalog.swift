@@ -1,55 +1,41 @@
 import Foundation
 
-/// New servers a plan can buy: CPUs, memory modules and a base server price, with the date the prices were checked.
-/// The built-in catalog is two-socket Intel Xeon 6, which Dell, HPE, Cisco and Lenovo all build on. Your own copy, with
-/// quoted prices, replaces it when saved as `Host Catalog.json` in the app's support folder (it may be a symlink).
+/// Parts new servers are built from: CPUs and memory modules. Costs aren't here; they're settings of the solution.
+/// The built-in catalog is two-socket Intel Xeon 6, which Dell, HPE, Cisco and Lenovo all build on. Your own copy
+/// replaces it when saved as `Host Catalog.json` in the app's support folder (it may be a symlink).
 public struct HostCatalog: Codable, Hashable, Sendable {
     public struct CPU: Codable, Hashable, Sendable {
         public var model: String
         /// Per CPU.
         public var cores: Int
         public var baseGHz: Double
-        public var price: Double
     }
     public struct DIMM: Codable, Hashable, Sendable {
         public var sizeGiB: Double
-        public var price: Double
     }
 
     public var name: String
-    /// When the prices were checked, yyyy-MM-dd.
-    public var asOf: String
-    public var source: String
-    /// Server models these configurations are sold in.
-    public var servers: [String]
-    /// Chassis, NICs, boot drives, power supplies and support, without CPUs, memory or data drives.
-    public var basePrice: Double
     public var cpus: [CPU]
     public var dimms: [DIMM]
     /// Balanced memory layouts: modules per CPU.
     public var dimmsPerCPU: [Int]
 
     public static let fileName = "Host Catalog.json"
-    /// CPU prices are launch list prices (February 2025); memory is the lowest advertised price for new DDR5-6400 RDIMMs.
-    /// The base price is a placeholder: no public source gives one.
     public static let builtIn = HostCatalog(
-        name: "Built-in Intel Xeon 6 catalog", asOf: "2026-12-29",
-        source: "CPU: launch list prices, February 2025 (Wikipedia, Granite Rapids). Memory: lowest advertised DDR5-6400 RDIMM prices, 29 December 2026 (CoreWave Labs). Base server: an estimate.",
-        servers: ["Dell PowerEdge R770", "HPE ProLiant DL380 Gen12", "Cisco UCS C240 M8 or X210c M8", "Lenovo ThinkSystem SR650 V4"],
-        basePrice: 10_000,
+        name: "Built-in Intel Xeon 6 catalog",
         cpus: [
-            CPU(model: "Xeon 6517P", cores: 16, baseGHz: 3.2, price: 1_195),
-            CPU(model: "Xeon 6527P", cores: 24, baseGHz: 3.0, price: 2_872),
-            CPU(model: "Xeon 6530P", cores: 32, baseGHz: 2.3, price: 2_234),
-            CPU(model: "Xeon 6730P", cores: 32, baseGHz: 2.5, price: 3_726),
-            CPU(model: "Xeon 6740P", cores: 48, baseGHz: 2.1, price: 4_650),
-            CPU(model: "Xeon 6747P", cores: 48, baseGHz: 2.7, price: 6_497),
-            CPU(model: "Xeon 6760P", cores: 64, baseGHz: 2.2, price: 7_803),
-            CPU(model: "Xeon 6767P", cores: 64, baseGHz: 2.4, price: 9_595),
-            CPU(model: "Xeon 6787P", cores: 86, baseGHz: 2.0, price: 10_400),
+            CPU(model: "Xeon 6517P", cores: 16, baseGHz: 3.2),
+            CPU(model: "Xeon 6527P", cores: 24, baseGHz: 3.0),
+            CPU(model: "Xeon 6530P", cores: 32, baseGHz: 2.3),
+            CPU(model: "Xeon 6730P", cores: 32, baseGHz: 2.5),
+            CPU(model: "Xeon 6740P", cores: 48, baseGHz: 2.1),
+            CPU(model: "Xeon 6747P", cores: 48, baseGHz: 2.7),
+            CPU(model: "Xeon 6760P", cores: 64, baseGHz: 2.2),
+            CPU(model: "Xeon 6767P", cores: 64, baseGHz: 2.4),
+            CPU(model: "Xeon 6787P", cores: 86, baseGHz: 2.0),
         ],
         dimms: [
-            DIMM(sizeGiB: 32, price: 1_068), DIMM(sizeGiB: 64, price: 2_120), DIMM(sizeGiB: 96, price: 2_370), DIMM(sizeGiB: 128, price: 3_913),
+            DIMM(sizeGiB: 32), DIMM(sizeGiB: 64), DIMM(sizeGiB: 96), DIMM(sizeGiB: 128),
         ],
         dimmsPerCPU: [8, 16])
 
@@ -58,24 +44,9 @@ public struct HostCatalog: Codable, Hashable, Sendable {
         var p: [String] = []
         if cpus.isEmpty { p.append("lists no CPUs") }
         if dimms.isEmpty || dimmsPerCPU.isEmpty { p.append("lists no memory") }
-        if cpus.contains(where: { $0.cores < 1 || $0.cores > 1024 || $0.price < 0 }) { p.append("a CPU has no cores or a negative price") }
-        if dimms.contains(where: { $0.sizeGiB < 1 || $0.price < 0 }) || dimmsPerCPU.contains(where: { $0 < 1 }) { p.append("a memory module has no size or a negative price") }
-        if basePrice < 0 { p.append("basePrice is negative") }
-        if Self.date(asOf) == nil { p.append("asOf must be a date like 2026-12-29") }
+        if cpus.contains(where: { $0.cores < 1 || $0.cores > 1024 }) { p.append("a CPU has no cores") }
+        if dimms.contains(where: { $0.sizeGiB < 1 }) || dimmsPerCPU.contains(where: { $0 < 1 }) { p.append("a memory module has no size") }
         return p
-    }
-
-    static func date(_ s: String) -> Date? {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: s)
-    }
-
-    public func ageDays(now: Date = Date()) -> Int {
-        guard let d = Self.date(asOf) else { return 0 }
-        return Int(now.timeIntervalSince(d) / 86_400)
     }
 
     public static func read(_ url: URL) throws -> HostCatalog {
@@ -100,8 +71,6 @@ public struct HostCatalog: Codable, Hashable, Sendable {
         var ramGiB: Double
         var dimmGiB: Double
         var dimmCount: Int
-        /// Without the base server.
-        var partsPrice: Double
 
         var cores: Int { cpu.cores * sockets }
         var cpuLabel: String { "\(sockets) × \(cpu.model) (\(cpu.cores) cores, \(String(format: "%g", cpu.baseGHz)) GHz)" }
@@ -109,32 +78,33 @@ public struct HostCatalog: Codable, Hashable, Sendable {
         func licensed(_ coreMin: Double) -> Double { Double(sockets) * max(coreMin, Double(cpu.cores)) }
     }
 
-    /// The cheapest build of each core count and memory size, up to `maxRAM`. `cores` (per CPU, 0 for any) narrows the CPUs.
-    /// Servers have two CPUs unless `sockets` says otherwise.
+    /// One build for each core count and memory size, up to `maxRAM`: the CPU with the highest clock, and the fewest memory
+    /// modules, which leaves slots free. `cores` (per CPU, 0 for any) narrows the CPUs. Servers have two CPUs unless
+    /// `sockets` says otherwise.
     func options(maxRAM: Double, cores: Int = 0, sockets: Int = 2) -> [Option] {
-        var cheapestCPU: [Int: CPU] = [:]
+        var cpuFor: [Int: CPU] = [:]
         for c in cpus where cores == 0 || c.cores == cores {
-            if let old = cheapestCPU[c.cores], old.price <= c.price { continue }
-            cheapestCPU[c.cores] = c
+            if let old = cpuFor[c.cores], old.baseGHz >= c.baseGHz { continue }
+            cpuFor[c.cores] = c
         }
-        struct Memory { var size: Double, count: Int, price: Double }
-        var cheapestRAM: [Double: Memory] = [:]
+        struct Memory { var size: Double, count: Int }
+        var memoryFor: [Double: Memory] = [:]
         for d in dimms {
             for n in dimmsPerCPU {
                 let count = n * sockets
-                let total = d.sizeGiB * Double(count), price = d.price * Double(count)
-                if let old = cheapestRAM[total], old.price <= price { continue }
-                cheapestRAM[total] = Memory(size: d.sizeGiB, count: count, price: price)
+                let total = d.sizeGiB * Double(count)
+                if let old = memoryFor[total], old.count <= count { continue }
+                memoryFor[total] = Memory(size: d.sizeGiB, count: count)
             }
         }
-        var sizes = cheapestRAM.keys.filter { $0 <= maxRAM }.sorted()
-        if sizes.isEmpty, let smallest = cheapestRAM.keys.min() { sizes = [smallest] }
+        var sizes = memoryFor.keys.filter { $0 <= maxRAM }.sorted()
+        if sizes.isEmpty, let smallest = memoryFor.keys.min() { sizes = [smallest] }
         var out: [Option] = []
-        for n in cheapestCPU.keys.sorted() {
-            guard let cpu = cheapestCPU[n] else { continue }
+        for n in cpuFor.keys.sorted() {
+            guard let cpu = cpuFor[n] else { continue }
             for size in sizes {
-                guard let m = cheapestRAM[size] else { continue }
-                out.append(Option(cpu: cpu, sockets: sockets, ramGiB: size, dimmGiB: m.size, dimmCount: m.count, partsPrice: cpu.price * Double(sockets) + m.price))
+                guard let m = memoryFor[size] else { continue }
+                out.append(Option(cpu: cpu, sockets: sockets, ramGiB: size, dimmGiB: m.size, dimmCount: m.count))
             }
         }
         return out
