@@ -1390,7 +1390,7 @@ final class AppModel {
     func openFile(_ url: URL) { NSWorkspace.shared.open(url) }
     func openAuthoringGuide() { if let url = authoringGuideURL { NSWorkspace.shared.open(url) } }
     func openRepository() {
-        guard let url = URL(string: "https://github.com/easyk3s/rvtools-analyzer") else {
+        guard let url = URL(string: "https://github.com/xzitony/rvtools-analyzer") else {
             errorMessage = "The RVTools Analyzer repository URL is invalid."
             return
         }
