@@ -47,6 +47,9 @@ public struct CPUBaseline: Hashable, Sendable {
         return CPUBaseline(vendor: "Intel", evc: e.0, rank: rank, name: name ?? e.1, family: family)
     }
 
+    /// What new Intel servers are bought with.
+    static let newest = intel(intelEVC.count - 1)
+
     static func amd(_ rank: Int) -> CPUBaseline {
         let e = amdEVC[rank]
         let family = rank <= 6 ? "amd-legacy" : (rank <= 9 ? "amd-sp3" : "amd-sp5")

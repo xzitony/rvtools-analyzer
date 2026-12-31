@@ -1,17 +1,20 @@
 import Foundation
 
 /// Validates today's vSphere workload clusters and plans a tighter layout on the hosts the customer already has: which
-/// clusters to merge, where memory needs adding, which hosts to move so each cluster runs one CPU family, and which hosts
-/// a cluster doesn't need. Workload clusters only: the VCF management domain is assumed to run elsewhere already.
+/// clusters to merge, where memory needs adding, which hosts to move so each cluster runs one CPU family, which hosts
+/// a cluster doesn't need, and which current servers to buy where hosts run out (`HostCatalog`). Workload clusters only: the VCF management domain is assumed to run elsewhere already.
 ///
 /// Recommendations are made automatically (each kind can be turned off) and overrides always win: merge groups, clusters
 /// kept standalone, memory per host and host moves. Results offer one-click changes that write those overrides.
 public struct WorkloadConsolidation: Solution {
-    public init() {}
+    /// New servers to plan with; nil for yours or the built-in catalog.
+    private let fixedCatalog: HostCatalog?
+    public init() { fixedCatalog = nil }
+    init(catalog: HostCatalog) { fixedCatalog = catalog }
     public var id: String { "consolidation" }
     public var title: String { "Workload Consolidation" }
     public var symbol: String { "rectangle.compress.vertical" }
-    public var summary: String { "Validate today's vSphere clusters and plan a tighter layout on the existing hosts: merges, memory upgrades, CPU family alignment and hosts to release. Workload clusters only; management runs elsewhere." }
+    public var summary: String { "Validate today's vSphere clusters and plan a tighter layout on the existing hosts: merges, memory upgrades, CPU family alignment, hosts to release and new hosts to buy. Workload clusters only; management runs elsewhere." }
 
     /// Memory sizes a host can be upgraded to, in GiB.
     static let ramSizes: [Double] = [256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192]
@@ -90,6 +93,18 @@ public struct WorkloadConsolidation: Solution {
                     help: "vSphere 8 allows 96 hosts per cluster and vSAN 64. Merges that would pass this aren't recommended."),
             .choice("maxRAM", "Hardware", "Most memory a host takes", sizes.map(WorkloadConsolidation.ramLabel), selected: sizes.firstIndex(of: 3072) ?? 0,
                     help: "Upgrades stop at this size. It depends on the server: a Cisco UCS B200 M5 takes 3 TiB with 128 GiB DIMMs, an X210c M7 8 TiB. Check the vendor's memory guide, and that every host has free slots or that its DIMMs can be swapped."),
+            .choice("newHosts", "New hosts", "Add new hosts as", [
+                "Current Intel servers",
+                "Copies of the hosts already there",
+            ], help: "Current servers are two-socket Intel Xeon 6 from the host catalog: the cheapest mix of cores, memory and host count that fits each cluster within the licensed cores you own. AMD clusters that keep AMD hosts get copies of them, since vMotion can't cross CPU vendors."),
+            .number("newCores", "New hosts", "Cores per CPU", 0, min: 0, max: 256, step: 8, unit: "cores",
+                    help: "0 tries every CPU in the catalog. Otherwise only CPUs with this many cores: 16, 24, 32, 48, 64 or 86 in the built-in catalog."),
+            .number("basePrice", "New hosts", "Base server price", 0, min: 0, max: 200_000, step: 500, unit: "USD",
+                    help: "Chassis, NICs, boot drives, power and support, without CPUs, memory or data drives. 0 uses the catalog's figure, which is only an estimate in the built-in catalog."),
+            .number("coreSpeed", "New hosts", "New core speed against today's", 100, min: 50, max: 300, step: 5, unit: "%",
+                    help: "100% counts a new core as one of today's, which is cautious for old hosts. Raise it with a benchmark, such as SPECrate per core, to back it up. Only for workloads sized from measured usage."),
+            .number("coreBudget", "Licensing", "Licensed cores you own", 0, min: 0, max: 1_000_000, step: 16, unit: "cores",
+                    help: "New hosts are chosen to stay within this. 0 uses the cores of today's hosts in scope, which can differ from what the contract covers."),
             .number("coreMin", "Licensing", "Licensed cores minimum per CPU", 16, min: 1, max: 64,
                     help: "VMware licenses cores with a per-CPU minimum, so releasing hosts saves licensed cores. Verify current terms."),
             .number("licCost", "Licensing", "Subscription price per core per year", 0, min: 0, max: 5000, step: 5, unit: "USD",
@@ -177,6 +192,8 @@ public struct WorkloadConsolidation: Solution {
         var threads: Int
         var sockets: Int
         var coresPerSocket: Int
+        /// What one of its cores does, against one of today's.
+        var speed = 1.0
         var reportedGiB: Double
         var ramGiB: Double
         var gen: CPUBaseline
@@ -234,7 +251,7 @@ public struct WorkloadConsolidation: Solution {
     static func load(_ hosts: [WHost], _ d: Demand, spare: Int) -> Load {
         if d.isEmpty { return Load() }
         guard hosts.count > spare else { return Load(cpu: .infinity, mem: .infinity) }
-        let cores = hosts.map(\.cores).sorted(by: >).dropFirst(spare).reduce(0, +)
+        let cores = hosts.map { $0.cores * $0.speed }.sorted(by: >).dropFirst(spare).reduce(0, +)
         let ram = hosts.map(\.ramGiB).sorted(by: >).dropFirst(spare).reduce(0, +)
         let cpu = cores > 0 ? d.cores / cores : (d.cores > 0 ? Double.infinity : 0)
         let mem = ram > 0 ? d.ramGiB / ram : (d.ramGiB > 0 ? Double.infinity : 0)
@@ -306,7 +323,7 @@ public struct WorkloadConsolidation: Solution {
         }
         var text: String {
             var parts = ["\(Fmt.int(vmotions)) VM move\(vmotions == 1 ? "" : "s")", "\(Fmt.int(hosts)) host\(hosts == 1 ? "" : "s") touched"]
-            if powerCycles > 0 { parts.append("\(Fmt.int(powerCycles)) power cycle\(powerCycles == 1 ? "" : "s") for EVC") }
+            if powerCycles > 0 { parts.append("\(Fmt.int(powerCycles)) power cycle\(powerCycles == 1 ? "" : "s")") }
             if storageMiB > 0 { parts.append(Fmt.capacity(mib: storageMiB) + " of storage to move") }
             return parts.joined(separator: ", ")
         }
@@ -344,6 +361,14 @@ public struct WorkloadConsolidation: Solution {
         // Cutting licensed cores trades memory for hosts wherever that releases one.
         let autoRAM = recommend ? (goal == 1 && p.choice("autoRAM") == 0 ? 1 : p.choice("autoRAM")) : 2
         let licCost = max(p.num("licCost"), 0), licYears = max(p.num("licYears"), 1)
+        let loaded: (catalog: HostCatalog, problem: String?) = fixedCatalog.map { ($0, nil) } ?? HostCatalog.current()
+        let catalog = loaded.catalog
+        let buyCurrent = p.choice("newHosts") == 0
+        let basePrice = p.num("basePrice") > 0 ? p.num("basePrice") : catalog.basePrice
+        let coreSpeed = measured ? max(p.num("coreSpeed"), 1) / 100 : 1
+        let allOptions = catalog.options(maxRAM: maxRAM)
+        let coreOptions = catalog.options(maxRAM: maxRAM, cores: Int(p.num("newCores")))
+        let newOptions = coreOptions.isEmpty ? allOptions : coreOptions
         let autoRelease = recommend && p.flag("autoRelease")
         let downText = spare == 0 ? "with no hosts down" : "with \(spare) host\(spare == 1 ? "" : "s") down"
 
@@ -460,11 +485,22 @@ public struct WorkloadConsolidation: Solution {
             }
             return nil
         }
-        /// Hosts the demand needs: after releasing what it doesn't, or with new hosts added.
-        func needed(_ hs: [WHost], _ d: Demand, _ minimum: Int, like fallback: WHost? = nil) -> Int {
+        /// Hosts the demand needs: after releasing what it doesn't, or with new hosts added; nil if no number does.
+        func needed(_ hs: [WHost], _ d: Demand, _ minimum: Int, like fallback: WHost? = nil) -> Int? {
             if fits(hs, d, minimum) { return trim(hs, d, minimum).kept.count }
-            return hs.count + (additions(hs, d, minimum, like: fallback) ?? 999)
+            return additions(hs, d, minimum, like: fallback).map { hs.count + $0 }
         }
+        /// A host to buy.
+        func catalogHost(_ o: HostCatalog.Option, cluster: String, n: Int) -> WHost {
+            WHost(id: "new|\(cluster)|\(n)", name: "New host \(n) (\(HostCatalog.sockets) × \(o.cpu.model))", origin: "", originName: "", cluster: cluster,
+                  cores: Double(o.cores), threads: o.cores * 2, sockets: HostCatalog.sockets, coresPerSocket: o.cpu.cores, speed: coreSpeed,
+                  reportedGiB: o.ramGiB, ramGiB: o.ramGiB, gen: CPUBaseline.newest, evcCurrent: "", esx: "", isNew: true)
+        }
+        /// Stands in for new hosts where a datacenter keeps none to copy, when comparing merges: 32 cores per CPU and about 1 TiB, or the nearest.
+        let referenceHost: WHost? = newOptions.min { a, b in
+            let da = (abs(a.cpu.cores - 32), abs(a.ramGiB - 1024)), db = (abs(b.cpu.cores - 32), abs(b.ramGiB - 1024))
+            return da < db
+        }.map { catalogHost($0, cluster: "", n: 1) }
 
         // Overrides already set, for building one-click changes.
         let soloNames = p.names("solo"), mergeNames = p.names("merge"), ramNames = p.names("ram"), moveNames = p.names("moves")
@@ -545,8 +581,10 @@ public struct WorkloadConsolidation: Solution {
             let hs = hostsOf([c.id])
             return hs.isEmpty ? baseHosts.filter { $0.origin == c.id } : hs
         }
-        func clusterFamily(_ c: Cluster) -> String { W.majority(hostsOrOriginal(c)) }
-        func clusterVendor(_ c: Cluster) -> String { W.majorityVendor(hostsOrOriginal(c)) }
+        /// Nothing is left in its datacenter to run it, so it gets new hosts whatever it had before.
+        func allNew(_ c: Cluster) -> Bool { emptied(c) && siteTypical(c) == nil }
+        func clusterFamily(_ c: Cluster) -> String { allNew(c) ? CPUBaseline.newest.family : W.majority(hostsOrOriginal(c)) }
+        func clusterVendor(_ c: Cluster) -> String { allNew(c) ? CPUBaseline.newest.vendor : W.majorityVendor(hostsOrOriginal(c)) }
         /// What new hosts would look like in a cluster's datacenter: the typical host of the newest family kept there.
         func siteTypical(_ c: Cluster) -> WHost? {
             let site = siteKey(c)
@@ -556,11 +594,14 @@ public struct WorkloadConsolidation: Solution {
         }
         func demandOf(_ cs: [Cluster]) -> Demand { cs.reduce(Demand()) { $0 + (demandByCluster[$1.id] ?? Demand()) } }
         func mergeSaving(_ cs: [Cluster]) -> Int {
-            let apart = cs.reduce(0) { n, c in
-                let hs = hostsOf([c.id])
-                return n + needed(hs, demandOf([c]), minHosts(vsan([c.id])), like: hs.isEmpty ? siteTypical(c) : nil)
+            let model = cs.lazy.compactMap(siteTypical).first ?? referenceHost
+            var apart = 0
+            for c in cs {
+                guard let n = needed(hostsOf([c.id]), demandOf([c]), minHosts(vsan([c.id])), like: siteTypical(c) ?? referenceHost) else { return 0 }
+                apart += n
             }
-            let together = needed(hostsOf(cs.map(\.id)), demandOf(cs), minHosts(vsan(cs.map(\.id))))
+            // A merge that can't be sized is never worth recommending.
+            guard let together = needed(hostsOf(cs.map(\.id)), demandOf(cs), minHosts(vsan(cs.map(\.id))), like: model) else { return Int.min / 2 }
             return apart - together
         }
         /// Whether VMs' storage can stay put when these clusters merge: false when they share no datastore or any runs vSAN,
@@ -572,7 +613,7 @@ public struct WorkloadConsolidation: Solution {
         }
         /// "48 cores · 768 GiB", the most common host in the cluster.
         func hostShape(_ c: Cluster) -> String {
-            let counts = Dictionary(grouping: hostsOf([c.id])) { "\(Int($0.cores))|\(Int($0.nominalGiB))" }.mapValues(\.count)
+            let counts = Dictionary(grouping: hostsOrOriginal(c)) { "\(Int($0.cores))|\(Int($0.nominalGiB))" }.mapValues(\.count)
             return counts.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? ""
         }
         if recommend && p.flag("autoMerge") {
@@ -785,6 +826,8 @@ public struct WorkloadConsolidation: Solution {
 
         // 6. Shortfalls: spare hosts first, then new hosts.
         var newHosts: [Int: Int] = [:]
+        /// Clusters to buy current servers for, once every other cluster is settled and the core budget left is known.
+        var toBuy: [Int] = []
         var shortfalls: [Int] = []
         var siteOfCluster: [String: String] = [:]
         for c in scope { siteOfCluster[c.id] = siteKey(c) }
@@ -822,6 +865,9 @@ public struct WorkloadConsolidation: Solution {
                 }
             }
             guard !fits(members(ci), d, minimum) else { continue }
+            // Intel servers can't join hosts of another vendor, nor (without downtime) take over from AMD hosts still here.
+            let intelFits = members(ci).isEmpty ? vendor != "AMD" : vendor == "Intel"
+            if (buyCurrent && intelFits) || (members(ci).isEmpty && fallback == nil) { toBuy.append(ci); continue }
             if let k = additions(members(ci), d, minimum, floor: plan[ci].ramFloor, like: fallback), k > 0, var model = W.typical(members(ci)) ?? fallback {
                 model = W.withMemory([model], floor: plan[ci].ramFloor)[0]
                 for n in 1...k {
@@ -844,6 +890,38 @@ public struct WorkloadConsolidation: Solution {
             }
         }
 
+        // 7. Current servers: the cheapest mix across the clusters that need them, within the licensed cores owned.
+        let coresToday = todayHosts.reduce(0.0) { $0 + $1.licensed(coreMin) }
+        let coresOwned = p.num("coreBudget") > 0 ? p.num("coreBudget") : coresToday
+        let coresKept = hosts.filter { !$0.released }.reduce(0.0) { $0 + $1.licensed(coreMin) }
+        var purchases: [(cluster: Int, choices: [HostRefresh.Choice], pick: Int)] = []
+        /// The fewest cores any mix of new hosts needs, with the hosts that stay, when none fits the budget.
+        var coresAtLeast: Double?
+        for ci in toBuy {
+            let c = plan[ci], existing = members(ci), minimum = minHosts(ci)
+            let bigCPU = c.vms.map(\.cpus).max() ?? 0, bigRAM = (c.vms.map(\.memoryMiB).max() ?? 0) / 1024
+            let roomy = newOptions.filter { $0.cores * 2 >= bigCPU && $0.ramGiB >= bigRAM && $0.ramGiB >= min(c.ramFloor, maxRAM) }
+            func works(_ o: HostCatalog.Option, _ n: Int) -> Bool {
+                fits(existing + Array(repeating: catalogHost(o, cluster: c.id, n: 1), count: n), c.demand, minimum)
+            }
+            func choices(_ os: [HostCatalog.Option], limit: Int) -> [HostRefresh.Choice] {
+                HostRefresh.choices(os, base: basePrice, coreMin: coreMin, licensePerCore: licCost * licYears, limit: limit, fits: works)
+            }
+            var found = choices(roomy.isEmpty ? newOptions : roomy, limit: maxHosts - existing.count)
+            if found.isEmpty { found = choices(roomy.isEmpty ? newOptions : roomy, limit: 256) }
+            if found.isEmpty { shortfalls.append(ci) } else { purchases.append((ci, found, 0)) }
+        }
+        if !purchases.isEmpty {
+            let best = HostRefresh.pick(purchases.map(\.choices), budget: coresOwned - coresKept)
+            if !best.withinBudget { coresAtLeast = coresKept + best.minCores }
+            for k in purchases.indices {
+                purchases[k].pick = best.picks[k]
+                let ci = purchases[k].cluster, choice = purchases[k].choices[best.picks[k]]
+                for n in 1...choice.count { hosts.append(catalogHost(choice.option, cluster: plan[ci].id, n: n)) }
+                newHosts[ci] = choice.count
+            }
+        }
+
         // MARK: Results
 
         let planned = hosts.filter { !$0.released }
@@ -854,7 +932,9 @@ public struct WorkloadConsolidation: Solution {
         let newCount = planned.filter(\.isNew).count
         let licToday = todayHosts.reduce(0.0) { $0 + $1.licensed(coreMin) }
         let licPlan = planned.reduce(0.0) { $0 + $1.licensed(coreMin) }
-        let nonEmptyPlan = plan.indices.filter { !members($0).isEmpty }
+        /// Clusters with VMs to run and no hosts left: still part of the plan, and a blocker.
+        let homeless = plan.indices.filter { members($0).isEmpty && !plan[$0].demand.isEmpty }
+        let nonEmptyPlan = plan.indices.filter { !members($0).isEmpty || homeless.contains($0) }
 
         // Impact: hosts whose VMs must be evacuated (moved, merged in, released, retired, upgraded), VMs to power-cycle where
         // the plan puts CPU generations together that need a lower EVC mode, and storage that must move.
@@ -872,9 +952,9 @@ public struct WorkloadConsolidation: Solution {
         /// The EVC mode hosts of several generations need, and whether the mode they run already covers them.
         func evcNeeded(_ hs: [WHost]) -> (base: CPUBaseline, covered: Bool)? {
             let real = hs.filter { !$0.isNew }
-            let vendors = Set(real.map(\.gen.vendor)).subtracting([""])
-            let gens = Set(real.map(\.gen.evc)).subtracting([""])
-            guard vendors.count == 1, gens.count > 1, let base = real.filter({ !$0.gen.evc.isEmpty }).min(by: { $0.gen.rank < $1.gen.rank })?.gen else { return nil }
+            let vendors = Set(hs.map(\.gen.vendor)).subtracting([""])
+            let gens = Set(hs.map(\.gen.evc)).subtracting([""])
+            guard vendors.count == 1, gens.count > 1, let base = hs.filter({ !$0.gen.evc.isEmpty }).min(by: { $0.gen.rank < $1.gen.rank })?.gen else { return nil }
             let current = Set(real.map { $0.evcCurrent.lowercased() })
             let ranks = current.compactMap { CPUBaseline.fromEVC($0)?.rank }
             let covered = !current.contains("") && !current.contains("disabled") && ranks.count == current.count && (ranks.max() ?? 99) <= base.rank
@@ -917,6 +997,13 @@ public struct WorkloadConsolidation: Solution {
             return runningOn(hs.filter { $0.gen.vendor == e.base.vendor && $0.gen.rank > e.base.rank })
         }
         for ci in nonEmptyPlan { impact.powerCycles += evcPowerCycles(ci) }
+        /// Running VMs that go from AMD hosts to new Intel ones: they must be shut down to move.
+        func vendorChangeVMs(_ ci: Int) -> Int {
+            let hs = members(ci)
+            guard !hs.isEmpty, hs.allSatisfy({ $0.gen.vendor == "Intel" }), hs.contains(where: \.isNew) else { return 0 }
+            return runningOn(todayHosts.filter { h in h.gen.vendor == "AMD" && plan[ci].members.contains { $0.id == h.origin } })
+        }
+        for ci in nonEmptyPlan { impact.powerCycles += vendorChangeVMs(ci) }
 
         let outcome = Outcome(hosts: planned.count, newHosts: newCount, shortfalls: shortfalls.count, retired: retiredHosts.count,
                               upgraded: upgraded.count, addedGiB: addedGiB, licensed: licPlan, impact: impact)
@@ -1005,6 +1092,7 @@ public struct WorkloadConsolidation: Solution {
         }
 
         // Plan changes.
+        let maxLoadText = SFmt.num(maxLoad * 100) + "%"
         var changes = CheckBuilder()
         for (ci, c) in plan.enumerated() where c.isMerged {
             let before = c.members.reduce(0) { n, m in n + todayHosts.filter { $0.origin == m.id }.count }
@@ -1138,7 +1226,16 @@ public struct WorkloadConsolidation: Solution {
                         actions: [SolutionAction("Retire them", symbol: "trash", help: "Adds them to Retire these hosts.",
                                                  set: ["retire": .names(retireNames + spareHosts.map(\.id))])])
         }
-        for (ci, k) in newHosts.sorted(by: { $0.key < $1.key }) {
+        for b in purchases {
+            let c = plan[b.cluster], choice = b.choices[b.pick], existing = members(b.cluster).filter { !$0.isNew }
+            var actions: [SolutionAction] = []
+            if let s = memoryFix(existing, c.demand, minHosts(b.cluster)) { actions.append(ramAction(c, s, label: "Upgrade memory to \(W.ramLabel(s)) instead")) }
+            changes.add("new-\(b.cluster)", "New hosts", "Buy \(choice.count) host\(choice.count == 1 ? "" : "s") for \(c.name)", .warning,
+                        (existing.isEmpty ? "No hosts are left to run it. " : "Short at \(maxLoadText) load \(downText). ")
+                            + "Each: \(choice.option.cpuLabel), \(choice.option.ramLabel). \(Fmt.int(Int(choice.licensed))) licensed cores, about \(SFmt.usd(choice.hardware)) of hardware.",
+                        affected: [cref(c)], actions: actions)
+        }
+        for (ci, k) in newHosts.sorted(by: { $0.key < $1.key }) where !purchases.contains(where: { $0.cluster == ci }) {
             let c = plan[ci]
             let model = planned.first { $0.cluster == c.id && $0.isNew }
             var actions: [SolutionAction] = []
@@ -1161,6 +1258,8 @@ public struct WorkloadConsolidation: Solution {
                 for j in singles.indices where j > i {
                     let a = singles[i], b = singles[j]
                     guard siteKey(a) == siteKey(b), clusterVendor(a) == clusterVendor(b), !clusterVendor(a).isEmpty else { continue }
+                    // Clusters without hosts are sized with new ones; savings against them say nothing about today's.
+                    if hostsOf([a.id]).isEmpty && !allNew(a) || hostsOf([b.id]).isEmpty && !allNew(b) { continue }
                     let s = mergeSaving([a, b])
                     guard s > 0 else { continue }
                     var why: [String] = []
@@ -1206,17 +1305,33 @@ public struct WorkloadConsolidation: Solution {
             let c = plan[ci]
             let hs = members(ci)
             let real = hs.filter { !$0.isNew }
+            if hs.isEmpty {
+                v.add("nohosts-\(ci)", "Capacity", "\(c.name) has no hosts left", .blocker,
+                      "Its \(Fmt.int(c.vms.filter(\.isRunning).count)) running VMs have nowhere to run: every host was retired, released or moved.",
+                      remediation: recommend ? "No host in the catalog fits. Allow more memory per host, or tolerate fewer host failures." : "Switch Plan to Recommended to size new hosts for it, or keep some of its hosts.",
+                      affected: [cref(c)])
+                continue
+            }
             let l = W.load(hs, c.demand, spare: spare)
+            let changing = vendorChangeVMs(ci)
+            if changing > 0 {
+                v.add("amd-intel-\(ci)", "CPU", "\(c.name) moves from AMD to Intel", .warning, "vMotion can't move a running VM between CPU vendors.",
+                      remediation: "Plan downtime to shut down and restart \(Fmt.int(changing)) running VM\(changing == 1 ? "" : "s").", affected: [cref(c)])
+            }
+            if c.vsan && purchases.contains(where: { $0.cluster == ci }) {
+                v.add("vsan-new-\(ci)", "New hosts", "\(c.name)'s new hosts need vSAN drives", .warning, "Its storage is vSAN, but new hosts are sized and priced without data drives.",
+                      remediation: "Size the drives separately and check every part against the vSAN compatibility guide.", affected: [cref(c)])
+            }
             let vendors = Set(hs.map(\.gen.vendor)).subtracting([""])
             if vendors.count > 1 {
                 v.add("vendor-\(ci)", "CPU", "\(c.name) mixes Intel and AMD", .blocker, "vMotion can't move a running VM between CPU vendors, and EVC can't bridge them.",
                       remediation: "Keep Intel and AMD hosts in separate clusters.", affected: [cref(c)])
             }
-            if let e = evcNeeded(real) {
+            if let e = evcNeeded(hs) {
                 let base = e.base, covered = e.covered
                 let current = Set(real.map { $0.evcCurrent.lowercased() })
                 evcRows[c.id] = covered ? base.evc : "set " + base.evc
-                let families = Set(real.map(\.gen.family))
+                let families = Set(hs.map(\.gen.family))
                 let block = alignBlocks.first { $0.cluster == ci }
                 var actions: [SolutionAction] = []
                 if let block, let t = block.target {
@@ -1226,14 +1341,14 @@ public struct WorkloadConsolidation: Solution {
                     actions.append(moveAction(origins.map { ($0, block.family, dest) },
                                               label: "Move the \(CPUFamily.short(block.family)) hosts to \(plan[t].name)"))
                 }
-                let mix = W.familyMix(real)
+                let mix = W.familyMix(hs)
                 if covered {
                     if families.count > 1 { v.add("evc-\(ci)", "CPU", "\(c.name) runs EVC \(base.evc)", families.count > 1 ? .info : .ready,
                           "Mixed CPU families (\(mix)) under an EVC mode that covers them.", affected: [cref(c)], actions: actions) }
                 } else {
                     let why = block.map { $0.reason.isEmpty ? "" : " The \(CPUFamily.short($0.family)) hosts weren't moved: \($0.reason)." } ?? ""
                     v.add("evc-\(ci)", "CPU", "Set EVC to \(base.evc) on \(c.name)", families.count > 1 ? .warning : .info,
-                          "Its hosts span \(Set(real.map(\.gen.name)).sorted().joined(separator: ", ")) (\(mix)), and EVC "
+                          "Its hosts span \(Set(hs.map(\.gen.name)).sorted().joined(separator: ", ")) (\(mix)), and EVC "
                             + (current.contains("") || current.contains("disabled") ? "is off on some or all of them" : "is set above the oldest host") + ", so vMotion can fail between them.\(why)",
                           remediation: "EVC at \(base.name) hides newer CPU features from VMs; a VM picks up the lower mode at its next power cycle. Or keep each CPU family in its own cluster.",
                           affected: [cref(c)], actions: actions)
@@ -1306,6 +1421,45 @@ public struct WorkloadConsolidation: Solution {
                 v.list("maint-\(ci)", "Hosts", "Hosts in maintenance mode in \(c.name)", .info, noun: "hosts",
                        affected: maint.map { hostRef($0, "") }, ready: "", remediation: "They count as capacity. Check whether they're failing or being retired.")
             }
+        }
+        // Licensed cores and prices behind the new hosts.
+        if newCount > 0 && licPlan > coresOwned {
+            v.add("core-budget", "Licensing", "\(Fmt.int(Int((licPlan - coresOwned).rounded(.up)))) licensed cores over budget", .warning,
+                  "The plan needs \(Fmt.int(Int(licPlan))) and \(p.num("coreBudget") > 0 ? "you own" : "today's hosts have") \(Fmt.int(Int(coresOwned)))."
+                    + (coresAtLeast.map { " No mix of new hosts fits (the fewest cores possible is \(Fmt.int(Int($0)))), so the lowest-cost one is shown" + (licCost > 0 ? "." : "; set a subscription price per core to weigh the extra cores.") } ?? ""),
+                  remediation: "Buy the extra cores, keep fewer old hosts, merge clusters, or allow more vCPU per core or a higher load.")
+        }
+        if !purchases.isEmpty {
+            let age = catalog.ageDays()
+            if age > 90 {
+                v.add("catalog-age", "New hosts", "Host prices are \(age) days old", .warning, "\(catalog.name), checked \(catalog.asOf). Memory prices have been moving quickly.",
+                      remediation: "Get a current quote, and update \(HostCatalog.fileName).")
+            }
+            if coreOptions.isEmpty {
+                v.add("catalog-cores", "New hosts", "No CPU with \(Int(p.num("newCores"))) cores in the catalog", .info, "Every CPU was considered instead.",
+                      remediation: "Choose \(Set(catalog.cpus.map(\.cores)).sorted().map(String.init).joined(separator: ", ")), or 0 for any.")
+            }
+            // One model for every cluster is easier to buy, spare and support.
+            let picked = purchases.map { $0.choices[$0.pick] }
+            if Set(picked.map(\.option)).count > 1 {
+                let room = coresOwned - coresKept
+                var best: (option: HostCatalog.Option, count: Int, cores: Double, total: Double)?
+                for o in newOptions {
+                    let same = purchases.compactMap { b in b.choices.first { $0.option == o } }
+                    guard same.count == purchases.count else { continue }
+                    let cores = same.reduce(0.0) { $0 + $1.licensed }, total = same.reduce(0.0) { $0 + $1.total }
+                    if cores <= room && total < (best?.total ?? .infinity) { best = (o, same.reduce(0) { $0 + $1.count }, cores, total) }
+                }
+                if let best {
+                    let extra = best.total - picked.reduce(0.0) { $0 + $1.total }
+                    v.add("one-model", "New hosts", "One server model for every cluster costs about \(SFmt.usd(extra)) more", .info,
+                          "\(best.count) hosts with \(best.option.cpuLabel) and \(best.option.ramLabel): \(Fmt.int(Int(best.cores))) licensed cores, within budget.",
+                          remediation: "A single model is simpler to buy, spare and patch.")
+                }
+            }
+        }
+        if let problem = loaded.problem {
+            v.add("catalog-problem", "New hosts", "Your \(HostCatalog.fileName) can't be read", .warning, problem, remediation: "The built-in catalog is used until it's fixed.")
         }
         if !unknownHosts.isEmpty {
             v.list("unknown-hosts", "Hosts", "Hosts without cores or memory in the export", .warning, noun: "hosts",
@@ -1414,20 +1568,29 @@ public struct WorkloadConsolidation: Solution {
                            status: worst.load > maxLoad ? .blocker : nil),
         ]
 
+        if !purchases.isEmpty {
+            let picked = purchases.map { $0.choices[$0.pick] }
+            let hardware = picked.reduce(0.0) { $0 + $1.hardware }, subscription = picked.reduce(0.0) { $0 + $1.subscription }
+            metrics.insert(SolutionMetric("New hosts", "\(picked.reduce(0) { $0 + $1.count }), about \(SFmt.usd(hardware))",
+                                          "budgetary hardware prices from \(catalog.asOf)" + (subscription > 0 ? "; plus \(SFmt.usd(subscription)) to license them for \(SFmt.num(licYears)) years" : ""),
+                                          symbol: "cart", status: .warning), at: 2)
+        }
+
         // Licensing first when it's the goal.
+        let homelessNote: String = homeless.isEmpty ? "" : "; leaves out \(homeless.count) cluster\(homeless.count == 1 ? "" : "s") with no hosts"
         let licSaved = licToday - licPlan
         var licMetrics = [SolutionMetric("Licensed cores", licSaved == 0 ? Fmt.int(Int(licToday)) : "\(Fmt.int(Int(licToday))) → \(Fmt.int(Int(licPlan)))",
                                          (licSaved > 0 ? "−\(Fmt.int(Int(licSaved))) (\(W.pct(licSaved / max(licToday, 1)))), " : (licSaved < 0 ? "+\(Fmt.int(Int(-licSaved))), " : ""))
-                                            + "at \(SFmt.num(coreMin)) cores minimum per CPU",
-                                         symbol: "checkmark.seal", status: licSaved < 0 ? .warning : nil)]
+                                            + "at \(SFmt.num(coreMin)) cores minimum per CPU" + homelessNote,
+                                         symbol: "checkmark.seal", status: licSaved < 0 || !homeless.isEmpty ? .warning : nil)]
         if licCost > 0 {
             licMetrics.append(SolutionMetric("Licensing", licSaved >= 0 ? "\(SFmt.usd(licSaved * licCost)) a year saved" : "\(SFmt.usd(-licSaved * licCost)) a year more",
                                              "\(SFmt.usd(licSaved * licCost * licYears)) over \(SFmt.num(licYears)) years at \(SFmt.usd(licCost)) per core; "
-                                                + "\(SFmt.usd(licPlan * licCost)) a year in all", symbol: "dollarsign.circle", status: licSaved < 0 ? .warning : nil))
+                                                + "\(SFmt.usd(licPlan * licCost)) a year in all" + homelessNote, symbol: "dollarsign.circle", status: licSaved < 0 ? .warning : nil))
         }
         let impactMetric = SolutionMetric("Impact", impact.score == 0 ? "None" : "\(impact.level) (\(impact.score) of 100)", impact.text + (impact.storageUnknown ? "; storage moves for merges not in the export" : ""),
                                           symbol: "arrow.left.arrow.right", status: impact.level == "High" ? .warning : nil)
-        metrics = goal == 1 ? licMetrics + metrics + [impactMetric] : Array(metrics.prefix(3)) + licMetrics + [impactMetric] + Array(metrics.dropFirst(3))
+        metrics = goal == 1 ? licMetrics + metrics + [impactMetric] : Array(metrics.prefix(purchases.isEmpty ? 3 : 4)) + licMetrics + [impactMetric] + Array(metrics.dropFirst(purchases.isEmpty ? 3 : 4))
 
         let headline: String
         if recommend {
@@ -1457,6 +1620,13 @@ public struct WorkloadConsolidation: Solution {
             "Impact counts running VMs on every host that is moved, merged into another cluster, released, retired or upgraded (each host is evacuated into maintenance mode), VMs to power-cycle where the plan puts newer CPUs under a lower EVC mode, and VM storage that must change datastore: a merge with vSAN or with no datastore shared, and a vSAN host's share when it leaves. The score out of 100 counts each live vMotion as a quarter of a power cycle, as a share of running VMs, plus a point per TiB of storage to move: Low is under 10, Medium under 30.",
             "Memory sizes are nominal (a host reporting 766.7 GiB has 768 GiB installed). Upgrades assume every host can reach the new size; check DIMM slots and the vendor's population rules.",
         ]
+        if !purchases.isEmpty {
+            method.append("New hosts are two-socket Intel servers from \(catalog.name), checked \(catalog.asOf), sold as \(catalog.servers.joined(separator: ", ")) among others. \(catalog.source) Prices are budgetary, without data drives, tax or discounts; get a quote.")
+            method.append("Every core count and memory size up to \(W.ramLabel(maxRAM)) is tried for each cluster, large enough for its biggest VM. The plan is the cheapest mix within \(Fmt.int(Int(coresOwned))) licensed cores\(p.num("coreBudget") > 0 ? "" : " (today's hosts; set Licensed cores you own to use the contract's)")"
+                + (licCost > 0 ? ", counting hardware at \(SFmt.usd(basePrice)) per base server and the subscription over \(SFmt.num(licYears)) years." : ", counting hardware only at \(SFmt.usd(basePrice)) per base server; set a subscription price per core to weigh licensing too.")
+                + " Of CPUs with the same core count the cheapest is used, which usually has the lowest clock."
+                + (measured ? " A new core counts as \(SFmt.num(coreSpeed * 100))% of one of today's. Like the hosts that stay, new ones are sized on measured load, and clusters above \(Fmt.ratio(ratio)) vCPU per core are flagged rather than given more; size from configured vCPU to hold them to it." : ""))
+        }
         if !basisFallback.isEmpty { method.append("No host usage for \(basisFallback.joined(separator: ", ")): sized from configured vCPU and memory.") }
         if !mgmtLeftOut.isEmpty {
             method.append("Left out as management clusters: \(mgmtLeftOut.map(\.name).joined(separator: ", ")). Turn on Include management clusters to plan them too.")
@@ -1518,6 +1688,29 @@ public struct WorkloadConsolidation: Solution {
         sections.append(.table(SolutionTable(id: "plan", title: "Planned clusters", subtitle: "Load \(downText), against \(SFmt.num(maxLoad * 100))%.",
                                              columns: ["Cluster", "Role", "Hosts", "Licensed cores", "CPU", "Memory per host", "CPU", "Memory", "vCPU:core", "EVC", "Changes"],
                                              numeric: [3, 6, 7, 8], rows: planRows, rowRefs: planRefs, rowActions: planActions)))
+        if !purchases.isEmpty {
+            var rows: [[String]] = [], refs: [AffectedObject?] = [], planned = Set<Int>()
+            let chosenCores = purchases.reduce(0.0) { $0 + $1.choices[$1.pick].licensed }
+            for b in purchases {
+                let c = plan[b.cluster], existing = members(b.cluster).filter { !$0.isNew }
+                let room = coresOwned - coresKept - (chosenCores - b.choices[b.pick].licensed)
+                // The plan's choice, then the cheapest alternatives, those within budget first.
+                let others = b.choices.indices.filter { $0 != b.pick }
+                let ranked = others.filter { b.choices[$0].licensed <= room } + others.filter { b.choices[$0].licensed > room }
+                for i in [b.pick] + ranked.prefix(2) {
+                    let x = b.choices[i]
+                    let l = W.load(existing + (1...x.count).map { catalogHost(x.option, cluster: c.id, n: $0) }, c.demand, spare: spare)
+                    if i == b.pick { planned.insert(rows.count) }
+                    rows.append([c.name, i == b.pick ? "Planned" : "Alternative", "\(x.count)", x.option.cpuLabel, x.option.ramLabel, Fmt.int(Int(x.licensed)),
+                                 x.licensed <= room ? "Yes" : "No", W.pct(l.cpu), W.pct(l.mem), SFmt.usd(x.hardware), licCost > 0 ? SFmt.usd(x.total) : "—"])
+                    refs.append(cref(c))
+                }
+            }
+            sections.append(.table(SolutionTable(id: "new-hosts", title: "New hosts to buy",
+                                                 subtitle: "The planned configuration and the next best for each cluster. Load \(downText). Budgetary prices checked \(catalog.asOf).",
+                                                 columns: ["Cluster", "Option", "Hosts", "CPU", "Memory", "Licensed cores", "Within core budget", "CPU load", "Memory load", "Hardware", "With licensing"],
+                                                 numeric: [2, 5, 7, 8, 9, 10], rows: rows, rowRefs: refs, emphasized: planned)))
+        }
         sections.append(.checks("Validation", v.checks.isEmpty ? [SolutionCheck(id: "ok", area: "Plan", title: "No issues found", status: .ready, summary: "The planned clusters pass every check.", remediation: "", affected: [])] : v.checks))
         if !retireIdeas.checks.isEmpty {
             sections.append(.checks("Retire the oldest hosts?", retireIdeas.checks,
