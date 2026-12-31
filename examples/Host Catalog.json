@@ -1,0 +1,90 @@
+{
+  "name": "Built-in Intel Xeon 6 catalog",
+  "asOf": "2026-12-29",
+  "source": "CPU: launch list prices, February 2025 (Wikipedia, Granite Rapids). Memory: lowest advertised DDR5-6400 RDIMM prices, 29 December 2026 (CoreWave Labs). Base server: an estimate.",
+  "servers": [
+    "Dell PowerEdge R770",
+    "HPE ProLiant DL380 Gen12",
+    "Cisco UCS C240 M8 or X210c M8",
+    "Lenovo ThinkSystem SR650 V4"
+  ],
+  "basePrice": 10000,
+  "cpus": [
+    {
+      "model": "Xeon 6517P",
+      "cores": 16,
+      "baseGHz": 3.2,
+      "price": 1195
+    },
+    {
+      "model": "Xeon 6527P",
+      "cores": 24,
+      "baseGHz": 3.0,
+      "price": 2872
+    },
+    {
+      "model": "Xeon 6530P",
+      "cores": 32,
+      "baseGHz": 2.3,
+      "price": 2234
+    },
+    {
+      "model": "Xeon 6730P",
+      "cores": 32,
+      "baseGHz": 2.5,
+      "price": 3726
+    },
+    {
+      "model": "Xeon 6740P",
+      "cores": 48,
+      "baseGHz": 2.1,
+      "price": 4650
+    },
+    {
+      "model": "Xeon 6747P",
+      "cores": 48,
+      "baseGHz": 2.7,
+      "price": 6497
+    },
+    {
+      "model": "Xeon 6760P",
+      "cores": 64,
+      "baseGHz": 2.2,
+      "price": 7803
+    },
+    {
+      "model": "Xeon 6767P",
+      "cores": 64,
+      "baseGHz": 2.4,
+      "price": 9595
+    },
+    {
+      "model": "Xeon 6787P",
+      "cores": 86,
+      "baseGHz": 2.0,
+      "price": 10400
+    }
+  ],
+  "dimms": [
+    {
+      "sizeGiB": 32,
+      "price": 1068
+    },
+    {
+      "sizeGiB": 64,
+      "price": 2120
+    },
+    {
+      "sizeGiB": 96,
+      "price": 2370
+    },
+    {
+      "sizeGiB": 128,
+      "price": 3913
+    }
+  ],
+  "dimmsPerCPU": [
+    8,
+    16
+  ]
+}

@@ -189,7 +189,7 @@ Sizes the selected VMs onto AVS nodes and prices the whole private cloud. VMs ke
 
 ### Workload Consolidation
 
-Validates today's vSphere workload clusters and plans a tighter layout on the hosts the customer already has. Workload clusters only: VCF management is assumed to run on its own clusters already, so clusters named for management are left out unless you include them.
+Validates today's vSphere workload clusters and plans a tighter layout on the hosts the customer already has, with new hosts where they run out. Workload clusters only: VCF management is assumed to run on its own clusters already, so clusters named for management are left out unless you include them.
 
 - **Today** shows each cluster's CPU families, memory per host, vCPU per core and its CPU and memory load with host failures held in reserve, and says whether it fits, is short of memory or CPU, or has hosts to spare.
 - **Recommended changes** (each can be turned off): merge clusters in the same datacenter and vCenter with the same CPU vendor, family and environment when that saves hosts; upgrade memory where a cluster is short of memory but its CPU has room, rather than adding hosts (or, optionally, wherever more memory releases hosts), up to the most memory a host takes; move a cluster's minority-CPU-family hosts to a cluster of their family; release hosts a cluster doesn't need to a spare pool; and cover a short cluster from that pool before adding new hosts. Clusters whose names suggest a role (SQL, Oracle, DB; NoMS, Linux, RHEL; CTX, Citrix, VDI, Horizon; Recovery, DR, SRM) aren't merged or given hosts automatically.
@@ -202,7 +202,10 @@ Validates today's vSphere workload clusters and plans a tighter layout on the ho
 - **Give these clusters the newest hosts** swaps a chosen cluster's oldest hosts, one for one, for the newest of its CPU vendor elsewhere in its datacenter (closest in cores first), and the results suggest it for database clusters on older CPUs than their neighbours.
 - **Bring every host to at least** sets one memory target for every remaining host (memory already bought, say), then releases the hosts the extra memory makes unnecessary.
 - **Impact** scores the plan out of 100 from the running VMs to vMotion off every host that is moved, merged, released, retired or upgraded, VMs to power-cycle where newer CPUs land under a lower EVC mode, and storage to move (merges without shared storage, vSAN hosts leaving).
+- **New hosts** sizes current two-socket Intel Xeon 6 servers wherever the remaining hosts can't carry a cluster, including when you retire every host. It tries each core count and memory size in the host catalog, and plans the cheapest mix of hardware (plus subscription, with a price per core) within **Licensed cores you own**, which starts at the cores of today's hosts. Each cluster lists the planned configuration and the next best, and a check prices one server model for every cluster. New hosts hold the cluster's largest VM. Like the hosts that stay, they're sized on measured load, with clusters above your vCPU per core flagged; size from configured vCPU to hold them to that ratio. AMD clusters that keep AMD hosts get copies of them; retiring every AMD host moves the cluster to Intel, with the downtime flagged.
 - **Licensing** shows licensed cores before and after at a per-CPU minimum and, with a price per core, the saving per year and over the term.
+
+Prices are budgetary and dated: launch list prices for CPUs, the lowest advertised memory prices, and an estimate for the base server, without data drives, tax or discounts. The results warn when they're over 90 days old. To use your own quotes, copy [`examples/Host Catalog.json`](examples/Host%20Catalog.json) to `~/Library/Application Support/RVTools Analyzer/Host Catalog.json` (or a symlink there to a synced folder), edit it and set `asOf` to the date of the quote.
 
 Set **Plan** to *Only my overrides* to validate today's layout without recommendations. In the CLI, the same settings are `--set` options:
 
@@ -218,7 +221,9 @@ Set **Plan** to *Only my overrides* to validate today's layout without recommend
 --set minCores=16 \
 --set approach=1 \
 --set goal=1 \
---set licCost=350
+--set licCost=350 \
+--set coreBudget=1024 \
+--set newCores=32
 ```
 
 ### Alternate Hypervisors
