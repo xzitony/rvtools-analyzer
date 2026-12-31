@@ -17,7 +17,7 @@ public struct HardwareRefresh: Solution {
     public var id: String { "hardware-refresh" }
     public var title: String { "Hardware Refresh" }
     public var symbol: String { "wrench.and.screwdriver" }
-    public var summary: String { "Replace today's hosts with current Intel servers: match the VMware cores you own, keep the same number of hosts, or buy the latest version of each server, with budgetary prices." }
+    public var summary: String { "Replace today's hosts with current Intel servers: match the VMware cores you own, keep the same number of hosts, or buy the latest version of each server." }
 
     enum Approach: Int, CaseIterable {
         case licensing, footprint, sameModels, lowestCost
@@ -54,10 +54,12 @@ public struct HardwareRefresh: Solution {
                     help: "0 tries every CPU in the catalog. Otherwise only CPUs with this many cores: 16, 24, 32, 48, 64 or 86 in the built-in catalog. Doesn't apply to Latest version of my servers."),
             .choice("maxRAM", "New servers", "Most memory a host takes", sizes.map(W.ramLabel), selected: sizes.firstIndex(of: 3072) ?? 0,
                     help: "Doesn't apply to Latest version of my servers, which keeps at least what each host has."),
-            .number("basePrice", "New servers", "Base server price", 0, min: 0, max: 200_000, step: 500, unit: "USD",
-                    help: "Chassis, NICs, boot drives, power and support, without CPUs, memory or data drives. 0 uses the catalog's figure, which is only an estimate in the built-in catalog."),
             .number("coreSpeed", "New servers", "New core speed against today's", 100, min: 50, max: 300, step: 5, unit: "%",
                     help: "100% counts a new core as one of today's, which is cautious for old hosts. Raise it with a benchmark, such as SPECrate per core, to back it up. Only for workloads sized from measured usage."),
+            .number("basePrice", "Hardware costs", "Base server", Costs.standard.base, min: 0, max: 200_000, step: 500, unit: "USD",
+                    help: "Chassis, NICs, boot drives, power and support, without CPUs, memory or data drives. These three costs are round defaults, not quotes: they rank configurations and give a rough total. Together they put a server with 1.5 to 2 TiB at about $150,000 to $200,000, most of it memory, as in late 2026. Replace them if you have your own."),
+            .number("corePrice", "Hardware costs", "CPU, per core", Costs.standard.core, min: 0, max: 2_000, step: 5, unit: "USD"),
+            .number("ramPrice", "Hardware costs", "Memory, per GiB", Costs.standard.ram, min: 0, max: 500, step: 1, unit: "USD"),
             .number("growth", "Capacity", "Headroom", 0, min: 0, max: 200, step: 5, unit: "%",
                     help: "Extra CPU and memory for growth, added to what the workloads use."),
             .choice("basis", "Capacity", "Size workloads from", [
@@ -161,11 +163,20 @@ public struct HardwareRefresh: Solution {
         return out
     }
 
+    /// What a server costs, in USD: a base, plus CPU per core and memory per GiB.
+    struct Costs: Equatable {
+        var base: Double, core: Double, ram: Double
+        /// Round figures to rank configurations by, not quotes. They put a two-socket server with 1.5 to 2 TiB at roughly
+        /// $150,000 to $200,000, as seen in late 2026, when memory makes up most of the cost.
+        static let standard = Costs(base: 15_000, core: 150, ram: 80)
+        func server(_ o: Option) -> Double { base + core * Double(o.cores) + ram * o.ramGiB }
+    }
+
     /// The assumptions the planner needs.
     struct Sizer {
         var catalog: HostCatalog
         var options: [Option]
-        var basePrice: Double
+        var costs: Costs
         var coreMin: Double
         /// Subscription for one core over the term.
         var licensePerCore: Double
@@ -191,7 +202,7 @@ public struct HardwareRefresh: Solution {
             return hs.count >= minimum(t) && W.load(hs, t.demand, spare: spare).worst <= maxLoad + 1e-9
         }
         func licensed(_ b: Purchase) -> Double { b.option.licensed(coreMin) * Double(b.count) }
-        func hardware(_ b: Purchase) -> Double { (b.option.partsPrice + basePrice) * Double(b.count) }
+        func hardware(_ b: Purchase) -> Double { costs.server(b.option) * Double(b.count) }
         func choice(_ o: Option, _ n: Int) -> Choice {
             let b = Purchase(option: o, count: n, server: "")
             return Choice(option: o, count: n, licensed: licensed(b), cost: hardware(b) + licensed(b) * licensePerCore)
@@ -314,12 +325,12 @@ public struct HardwareRefresh: Solution {
             for sockets in k.sockets...2 {
                 let ops = all[sockets - 1]
                 let ok = ops.filter { Double($0.cores) >= cores && $0.ramGiB >= ram }
-                if let o = ok.min(by: { ($0.cores, $0.ramGiB, $0.partsPrice) < ($1.cores, $1.ramGiB, $1.partsPrice) }) { return Purchase(option: o, count: 1, server: k.server) }
+                if let o = ok.min(by: { ($0.cores, $0.ramGiB) < ($1.cores, $1.ramGiB) }) { return Purchase(option: o, count: 1, server: k.server) }
             }
             guard let most = all[1].map(\.cores).max(), let mostRAM = all[1].map(\.ramGiB).max() else { return nil }
             let n = max(1, Int(max(cores / Double(most), ram / mostRAM).rounded(.up)))
             let ok = all[1].filter { Double($0.cores * n) >= cores && $0.ramGiB * Double(n) >= ram }
-            return ok.min { ($0.cores, $0.ramGiB, $0.partsPrice) < ($1.cores, $1.ramGiB, $1.partsPrice) }.map { Purchase(option: $0, count: n, server: k.server) }
+            return ok.min { ($0.cores, $0.ramGiB) < ($1.cores, $1.ramGiB) }.map { Purchase(option: $0, count: n, server: k.server) }
         }
         func buy(cpu: Double, mem: Double) -> [Purchase] {
             kinds.compactMap { k, hs in build(k, cpu: cpu, mem: mem).map { Purchase(option: $0.option, count: $0.count * hs.count, server: $0.server) } }
@@ -486,8 +497,10 @@ public struct HardwareRefresh: Solution {
         let coresToday = today.reduce(0.0) { $0 + $1.licensed(coreMin) }
         let owned = p.num("coreBudget") > 0 ? p.num("coreBudget") : coresToday
         let ownedText = p.num("coreBudget") > 0 ? "you own" : "today's hosts have"
+        let costs = Costs(base: max(p.num("basePrice"), 0), core: max(p.num("corePrice"), 0), ram: max(p.num("ramPrice"), 0))
+        let costNote = costs == .standard ? "at default costs, not a quote" : "at your costs"
         let all = catalog.options(maxRAM: maxRAM), narrowed = catalog.options(maxRAM: maxRAM, cores: Int(p.num("newCores")))
-        let sizer = Sizer(catalog: catalog, options: narrowed.isEmpty ? all : narrowed, basePrice: p.num("basePrice") > 0 ? p.num("basePrice") : catalog.basePrice,
+        let sizer = Sizer(catalog: catalog, options: narrowed.isEmpty ? all : narrowed, costs: costs,
                           coreMin: coreMin, licensePerCore: licCost * licYears, speed: measured ? max(p.num("coreSpeed"), 1) / 100 : 1, spare: spare, maxLoad: maxLoad,
                           minHosts: max(Int(p.num("minHosts")), 1), maxHosts: max(Int(p.num("maxHosts")), 2),
                           coresForNew: owned - kept.reduce(0.0) { $0 + $1.licensed(coreMin) })
@@ -587,7 +600,7 @@ public struct HardwareRefresh: Solution {
                           remediation: "EVC at the oldest generation keeps vMotion working between them.", affected: [cref(t)])
                 }
                 if t.vsan {
-                    v.add("vsan-\(key)", "Storage", "\(t.name)'s new hosts need vSAN drives", .warning, "Its storage is vSAN, but new hosts are sized and priced without data drives.",
+                    v.add("vsan-\(key)", "Storage", "\(t.name)'s new hosts need vSAN drives", .warning, "Its storage is vSAN, but new hosts are sized without data drives.",
                           remediation: "Size the drives separately and check every part against the vSAN compatibility guide.", affected: [cref(t)])
                 }
             }
@@ -632,13 +645,8 @@ public struct HardwareRefresh: Solution {
             v.add("model-\(names)", "Servers", "No like-for-like server for \(names)", successors[hs[0].id]?.isUnknown == true ? .info : .warning, note,
                   affected: hs.map { href($0, "\($0.originName), \(models[$0.id] ?? "")") })
         }
-        let age = catalog.ageDays()
-        if age > 90 {
-            v.add("catalog-age", "Prices", "Host prices are \(age) days old", .warning, "\(catalog.name), checked \(catalog.asOf). Memory prices have been moving quickly.",
-                  remediation: "Get a current quote, and update \(HostCatalog.fileName).")
-        }
         if let problem = loaded.problem {
-            v.add("catalog-problem", "Prices", "Your \(HostCatalog.fileName) can't be read", .warning, problem, remediation: "The built-in catalog is used until it's fixed.")
+            v.add("catalog-problem", "Servers", "Your \(HostCatalog.fileName) can't be read", .warning, problem, remediation: "The built-in catalog is used until it's fixed.")
         }
         if narrowed.isEmpty {
             v.add("catalog-cores", "Servers", "No CPU with \(Int(p.num("newCores"))) cores in the catalog", .info, "Every CPU was considered instead.",
@@ -649,7 +657,7 @@ public struct HardwareRefresh: Solution {
             let x = HardwareRefresh.totals(one, targets, sizer)
             if x.short <= sum.short, let o = one.buys.lazy.compactMap({ $0.first?.option }).first {
                 let d = (x.hardware + x.subscription) - (sum.hardware + sum.subscription)
-                v.add("one-model", "Servers", "One configuration everywhere costs about \(SFmt.usd(abs(d))) \(d >= 0 ? "more" : "less")", .info,
+                v.add("one-model", "Servers", "One configuration everywhere: an estimated \(SFmt.usd(abs(d))) \(d >= 0 ? "more" : "less")", .info,
                       "\(x.newHosts) hosts with \(o.cpuLabel) and \(o.ramLabel): \(Fmt.int(Int(x.licensed))) licensed cores, \(difference(x.licensed)).",
                       remediation: "One model is simpler to order, spare and patch.",
                       actions: [SolutionAction("Use one configuration", symbol: "square.stack.3d.up", help: "Turns on One configuration for every cluster.", set: ["oneModel": .flag(true)])])
@@ -671,7 +679,7 @@ public struct HardwareRefresh: Solution {
             SolutionMetric("Hosts", "\(today.count) → \(sum.hosts)", "\(replaced.count) replaced by \(sum.newHosts)" + (kept.isEmpty ? "" : ", \(kept.count) kept") + (sum.short > 0 ? ", \(sum.short) cluster\(s(sum.short)) short" : ""), symbol: "server.rack", status: sum.short > 0 ? .blocker : nil),
             SolutionMetric("Licensed cores", "\(Fmt.int(Int(sum.licensed))) of \(Fmt.int(Int(owned)))", difference(sum.licensed) + (p.num("coreBudget") > 0 ? "" : ", against today's hosts"),
                            symbol: "checkmark.seal", status: sum.licensed > owned + 0.5 ? .warning : nil),
-            SolutionMetric("Hardware", SFmt.usd(sum.hardware), "budgetary, prices from \(catalog.asOf)", symbol: "cart"),
+            SolutionMetric("Hardware estimate", SFmt.usd(sum.hardware), costNote, symbol: "cart"),
         ]
         if licCost > 0 {
             metrics.append(SolutionMetric("Hardware and licensing", SFmt.usd(sum.hardware + sum.subscription), "\(SFmt.usd(sum.subscription)) to license the new hosts for \(SFmt.num(licYears)) years at \(SFmt.usd(licCost)) per core",
@@ -682,7 +690,7 @@ public struct HardwareRefresh: Solution {
             SolutionMetric("VMs to move", Fmt.int(moves), "running on hosts that are replaced", symbol: "arrow.left.arrow.right"),
         ]
 
-        let headline = "\(approach.name): \(replaced.count) of \(today.count) hosts replaced by \(sum.newHosts), \(Fmt.int(Int(sum.licensed))) licensed cores (\(difference(sum.licensed))), about \(SFmt.usd(sum.hardware)) of hardware"
+        let headline = "\(approach.name): \(replaced.count) of \(today.count) hosts replaced by \(sum.newHosts), \(Fmt.int(Int(sum.licensed))) licensed cores (\(difference(sum.licensed)))"
             + (sum.short > 0 ? "; \(sum.short) cluster\(s(sum.short)) short" : "")
 
         var method = [
@@ -691,18 +699,19 @@ public struct HardwareRefresh: Solution {
             "A cluster fits when CPU and memory stay at or below \(W.pct(maxLoad)) \(downText) (the largest hosts out), with at least \(sizer.minHosts) hosts (3 on vSAN). New hosts have room for the cluster's largest VM.",
             "Match my licensing splits the cores owned between clusters by the licensed cores of the hosts they replace, gives a cluster more where its workloads need it, and picks the cheapest hardware within 5% of the most cores that fit.",
             "Match my footprint keeps the host count of each cluster, not its rack units or cores. Latest version of my servers keeps each host's CPU count (up to two), cores and memory, or more.",
-            "New hosts come from \(catalog.name), checked \(catalog.asOf). \(catalog.source) Prices are budgetary, at \(SFmt.usd(sizer.basePrice)) per base server, without data drives, tax or discounts; get a quote. Every server model is priced the same.",
-            "Of CPUs with the same core count the cheapest is used, which usually has the lowest clock.",
+            "New hosts are built from the \(catalog.name). Each is estimated at \(SFmt.usd(costs.base)), plus \(SFmt.usd(costs.core)) per core and \(SFmt.usd(costs.ram)) per GiB of memory, without data drives, tax or discounts, whatever the server model"
+                + (costs == .standard ? ". Those are round defaults, not quotes; set your own under Hardware costs." : "."),
+            "Of CPUs with the same core count, the one with the highest base clock is used.",
         ]
-        if licCost == 0 { method.append("Configurations are compared on hardware cost only. Set a subscription price per core to weigh licensing too.") }
+        if licCost == 0 { method.append("Configurations are compared on the hardware estimate only. Set a subscription price per core to weigh licensing too.") }
         if !basisFallback.isEmpty { method.append("No host usage for \(basisFallback.joined(separator: ", ")): sized from configured vCPU and memory.") }
 
         let sections: [SolutionSection] = [
             .metrics("Summary", metrics),
             .table(SolutionTable(id: "approaches", title: "Compare approaches", subtitle: "The same workloads and clusters, refreshed four ways. Loads are the busiest cluster's, \(downText).",
-                                 columns: ["Approach", "Hosts", "Licensed cores", "Of cores owned", "CPU", "Memory", "vCPU:core", "Hardware", "With licensing", "Result"],
+                                 columns: ["Approach", "Hosts", "Licensed cores", "Of cores owned", "CPU", "Memory", "vCPU:core", "Hardware est.", "With licensing", "Result"],
                                  numeric: [2, 4, 5, 6, 7, 8], rows: compareRows, emphasized: [approach.rawValue], rowActions: compareActions)),
-            .table(SolutionTable(id: "buy", title: "Servers to buy", subtitle: "\(approach.name). Budgetary prices checked \(catalog.asOf), without data drives.",
+            .table(SolutionTable(id: "buy", title: "Servers to buy", subtitle: "\(approach.name). Estimated \(costNote), without data drives.",
                                  columns: ["Cluster", "Quantity", "Server", "CPU", "Memory", "Licensed cores", "Each", "Total"], numeric: [1, 5, 6, 7], rows: buyRows, rowRefs: buyRefs)),
             .table(SolutionTable(id: "clusters", title: "Clusters, today and after", subtitle: "Loads \(downText), against \(W.pct(maxLoad)).",
                                  columns: ["Cluster", "Hosts", "CPU family", "Licensed cores", "Memory", "CPU load", "Memory load", "vCPU:core"], rows: clusterRows, rowRefs: clusterRefs)),

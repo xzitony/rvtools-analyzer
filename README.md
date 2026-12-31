@@ -224,16 +224,16 @@ Set **Plan** to *Only my overrides* to validate today's layout without recommend
 
 ### Hardware Refresh
 
-Replaces the hosts in each cluster with current two-socket Intel Xeon 6 servers. It plans every approach each time and compares them side by side (hosts, licensed cores, load, hardware cost), with a button to switch:
+Replaces the hosts in each cluster with current two-socket Intel Xeon 6 servers. It plans every approach each time and compares them side by side (hosts, licensed cores, load, estimated hardware cost), with a button to switch:
 
 - **Match my licensing** buys as many cores as the customer is licensed for, without going over. Each cluster gets its share of the cores, or more where its workloads need it, on the cheapest hardware within 5% of the most cores that fit. Set **Licensed cores you own** to the contract's figure; otherwise it uses today's hosts.
 - **Match my footprint** keeps the number of hosts in each cluster and picks the cheapest configuration that carries it.
 - **Latest version of my servers** replaces each host with its current model (R740 to R770, DL380 Gen10 to Gen12, C240 M5 to M8, SR650 to V4), with at least its cores and memory. Blades, four-socket and AMD servers without a direct two-socket Intel successor are sized as the nearest one, and flagged. Confirm models with the vendor.
 - **Lowest cost** buys the least that carries the workloads, within the cores owned when it can.
 
-Hosts on Xeon SP 4th gen or EPYC 9004 and newer are kept by default. You can keep or replace any host, merge clusters first, add headroom, use one configuration everywhere, and credit new cores with more speed than today's. Every plan must carry the workloads with host failures held in reserve. The results also flag extra licenses to buy, AMD to Intel downtime, EVC next to kept hosts, and vSAN drives, which aren't priced.
+Hosts on Xeon SP 4th gen or EPYC 9004 and newer are kept by default. You can keep or replace any host, merge clusters first, add headroom, use one configuration everywhere, and credit new cores with more speed than today's. Every plan must carry the workloads with host failures held in reserve. The results also flag extra licenses to buy, AMD to Intel downtime, EVC next to kept hosts, and vSAN drives, which aren't included.
 
-Prices are budgetary and dated: launch list prices for CPUs, the lowest advertised memory prices, and an estimate for the base server, without data drives, tax or discounts. The results warn when they're over 90 days old. To use your own quotes, copy [`examples/Host Catalog.json`](examples/Host%20Catalog.json) to `~/Library/Application Support/RVTools Analyzer/Host Catalog.json` (or a symlink there to a synced folder), edit it and set `asOf` to the date of the quote.
+Hardware costs are three settings with round default values: a base server ($15,000), CPU per core ($150) and memory per GiB ($80). That puts a server with 1.5 to 2 TiB at about $150,000 to $200,000, most of it memory, as in late 2026. They rank configurations and give a rough total; replace them if you have your own costs. To plan with other CPUs or memory modules, copy [`examples/Host Catalog.json`](examples/Host%20Catalog.json) to `~/Library/Application Support/RVTools Analyzer/Host Catalog.json` (or a symlink there to a synced folder) and edit it.
 
 ```bash
 rvtools-cli export.xlsx --solution hardware-refresh --set approach=0 --set coreBudget=1024 --set licCost=350

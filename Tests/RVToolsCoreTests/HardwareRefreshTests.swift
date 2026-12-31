@@ -3,13 +3,13 @@ import XCTest
 
 final class HardwareRefreshTests: XCTestCase {
     private let catalog = HostCatalog(
-        name: "Test catalog", asOf: "2026-12-29", source: "Test.", servers: ["Test server"], basePrice: 1_000,
+        name: "Test catalog",
         cpus: [
-            HostCatalog.CPU(model: "Small", cores: 16, baseGHz: 3, price: 500),
-            HostCatalog.CPU(model: "Mid", cores: 32, baseGHz: 2.5, price: 1_500),
-            HostCatalog.CPU(model: "Mid fast", cores: 32, baseGHz: 3, price: 3_000),
+            HostCatalog.CPU(model: "Small", cores: 16, baseGHz: 3),
+            HostCatalog.CPU(model: "Mid", cores: 32, baseGHz: 2.5),
+            HostCatalog.CPU(model: "Mid fast", cores: 32, baseGHz: 3),
         ],
-        dimms: [HostCatalog.DIMM(sizeGiB: 32, price: 100), HostCatalog.DIMM(sizeGiB: 64, price: 250)], dimmsPerCPU: [8, 16])
+        dimms: [HostCatalog.DIMM(sizeGiB: 32), HostCatalog.DIMM(sizeGiB: 64)], dimmsPerCPU: [8, 16])
 
     // MARK: Catalog
 
@@ -19,13 +19,12 @@ final class HardwareRefreshTests: XCTestCase {
         XCTAssertEqual(try HostCatalog.read(root.appendingPathComponent("examples/Host Catalog.json")), HostCatalog.builtIn)
     }
 
-    func testOptionsUseTheCheapestCPUAndMemoryLayout() throws {
+    func testOptionsUseTheFastestCPUAndFewestModules() throws {
         let options = catalog.options(maxRAM: 1024)
-        XCTAssertEqual(Set(options.map(\.cpu.model)), ["Small", "Mid"])
-        // 1 TiB: 32 × 32 GB costs 3,200, 16 × 64 GB costs 4,000.
-        let tib = try XCTUnwrap(options.first { $0.ramGiB == 1024 && $0.cpu.model == "Mid" })
-        XCTAssertEqual(tib.dimmCount, 32)
-        XCTAssertEqual(tib.partsPrice, 6_200)
+        XCTAssertEqual(Set(options.map(\.cpu.model)), ["Small", "Mid fast"])
+        // 1 TiB is 16 × 64 GB rather than 32 × 32 GB.
+        let tib = try XCTUnwrap(options.first { $0.ramGiB == 1024 && $0.cpu.model == "Mid fast" })
+        XCTAssertEqual(tib.dimmCount, 16)
         XCTAssertEqual(options.map(\.ramGiB).max(), 1024)
         XCTAssertEqual(Set(catalog.options(maxRAM: 1024, cores: 32).map(\.cpu.cores)), [32])
         XCTAssertTrue(catalog.options(maxRAM: 1024, cores: 20).isEmpty)
@@ -42,7 +41,7 @@ final class HardwareRefreshTests: XCTestCase {
         XCTAssertEqual(HostCatalog.current(in: dir).catalog, catalog)
 
         var broken = catalog
-        broken.asOf = "last week"
+        broken.cpus = []
         try JSONEncoder().encode(broken).write(to: file)
         let current = HostCatalog.current(in: dir)
         XCTAssertEqual(current.catalog, HostCatalog.builtIn)
@@ -275,6 +274,17 @@ final class HardwareRefreshTests: XCTestCase {
         }
         XCTAssertLessThan(try cpu(150, basis: 0), try cpu(100, basis: 0))
         XCTAssertEqual(try cpu(150, basis: 1), try cpu(100, basis: 1))
+    }
+
+    func testCostSettingsSetTheEstimate() throws {
+        // Six hosts with 32 cores and 512 GiB.
+        XCTAssertEqual(try run(inventory(), .sameModels).totals.hardware, 6 * (15_000 + 32 * 150 + 512 * 80))
+        let mine: [String: ParamValue] = ["basePrice": .number(5_000), "corePrice": .number(50), "ramPrice": .number(10)]
+        XCTAssertEqual(try run(inventory(), .sameModels, mine).totals.hardware, 6 * (5_000 + 32 * 50 + 512 * 10))
+        // Without costs, plans still carry the workloads.
+        let none: [String: ParamValue] = ["basePrice": .number(0), "corePrice": .number(0), "ramPrice": .number(0)]
+        for a in Approach.allCases { XCTAssertEqual(try run(inventory(), a, none).totals.short, 0) }
+        XCTAssertEqual(try run(inventory(), .licensing, none).totals.licensed, 192)
     }
 
     func testNewHostsHoldTheLargestVM() throws {
